@@ -1,6 +1,6 @@
 ---
 name: fix-review
-description: Fetch Claude review comments from the current branch's GitHub PR and fix all reported issues
+description: Wait for Greptile to review the current branch's GitHub PR, then triage every review comment and fix the ones worth fixing
 ---
 
 # Fix PR Review Issues
@@ -12,6 +12,37 @@ gh pr view --json number,comments --jq '{number, comments}'
 ```
 
 This automatically finds the PR associated with the current branch. If no PR exists, tell the user and stop.
+
+## Step 1.5: Wait for Greptile's review
+
+Greptile reviews almost every PR, usually 2–4 minutes after it opens, so an empty PR right after creation means "not reviewed yet". Run this before looking at any comments, on every pass:
+
+```bash
+n=$(gh pr view --json number --jq .number); end=$(( $(date +%s) + 900 ))
+while :; do
+  state=$(gh api "repos/{owner}/{repo}/issues/$n/comments?per_page=100" --jq '
+    ([.[] | select(.body | startswith("@greptile")) | .created_at] | last // "") as $asked
+    | [.[] | select(.user.login == "greptile-apps[bot]")] | last
+    | if . == null or .updated_at < $asked or now - (.updated_at | fromdate) < 20 then "WAITING"
+      elif .body | contains("<!-- greptile-status -->") then "SKIPPED"
+      else "REVIEWED" end')
+  case $state in REVIEWED|SKIPPED) break ;; esac
+  if [ "$(date +%s)" -ge $end ]; then state=TIMED_OUT; break; fi
+  sleep 20
+done
+echo "Greptile: $state"
+```
+
+It returns at once when the review is already in, and also waits out a requested re-review. A push alone does not make Greptile review again, so it never waits for one.
+
+- **Claude Code session:** run it with `run_in_background: true`. You are woken when it exits; continue then. Until then the review is pending, so do not report a result.
+- **One-shot run** (`claude -p`, `codex exec`, `outside-voice`, a subagent): run it in the foreground, because nothing wakes you. If your tool cuts it off, run it again.
+
+| It prints | Do this |
+|---|---|
+| `REVIEWED` | Continue to Step 2. |
+| `SKIPPED` | Greptile declined this PR. Continue to Step 2 for the other reviewers, and say Greptile skipped it. |
+| `TIMED_OUT` | Continue to Step 2, and report "Greptile has not reviewed after 15 minutes", never "no review comments". |
 
 ## Step 2: Check for unresolved review feedback
 
@@ -57,7 +88,7 @@ gh api repos/{owner}/{repo}/issues/{number}/comments \
 >     --jq '[.[] | select(.user.login == "greptile-apps[bot]")] | last | .body' \
 >     | grep -oE 'blob/[a-f0-9]{40}' | sort -u
 >   ```
->   If the linked SHA ≠ current HEAD (or `updated_at` predates your push), the re-review has **not** landed yet — keep polling; do NOT conclude "Greptile isn't re-reviewing." If the linked SHA == HEAD, this body is authoritative for your latest code: act on whatever it still flags, and treat findings that reference an older SHA as already-addressed.
+>   If the linked SHA ≠ current HEAD, the findings are about an earlier push. Step 1.5 has already waited for any re-review you requested, so act on this review and check each finding against the current code. If the linked SHA == HEAD, this body is authoritative for your latest code: act on whatever it still flags, and treat findings that reference an older SHA as already-addressed.
 
 Get the `Confidence Score: N/5` line (used in the re-review step):
 
@@ -100,9 +131,15 @@ Extract all FAIL and WARN items — each will reference:
 - Specific files and line numbers
 - A description of the issue
 
-## Step 4: Fix issues
+## Step 4: Triage, then fix
 
-Work through each issue, starting with FAILs:
+Triage every issue first, under the **Review triage** rule in the global `CLAUDE.md` / `AGENTS.md`. The reviewer's P-label is input, not the verdict:
+
+- **Fix it** when the failure is likely in normal use, or it loses or corrupts data, opens a security hole, or fails silently. Fix it in the simplest way that works.
+- **Fix it** when the fix is small (a few lines; no new stored field, state flag, retry loop, background process or abstraction) and leaves the code no harder to follow.
+- **Otherwise decline it.** **Ties go to simplicity:** when the edge case and the cost of the fix weigh roughly the same, decline. A declined finding is not a follow-up; do not open new work for it.
+
+Work through each issue you are fixing, starting with FAILs:
 
 1. Read the referenced file to understand the full context
 2. Apply the fix following project conventions (reference the relevant skill if needed — e.g., the create-endpoint or create-lib skill for convention details)
@@ -120,7 +157,7 @@ Work through each issue, starting with FAILs:
    **Reply guidelines:**
    - If the fix was straightforward, reply "Fixed".
    - If there were multiple valid approaches (e.g., document vs. change behavior), briefly explain the choice: "Fixed — chose to document rather than change behavior because this is admin-only and hasVoted has no consumer."
-   - If you chose NOT to fix something, reply explaining why: "Won't fix — this is intentional because [reason]." Do not resolve the thread in this case; leave it for the user to decide.
+   - If triage declined it, reply in one line saying why, e.g. "Won't fix — rare and fails loudly; not worth the added state." Then resolve the thread like any other, and list it under "declined" in your summary.
 
    **Note:** items from Step 2 (B) "Comments Outside Diff" have no comment ID and no review thread. Skip the reaction/reply/resolve calls for those — the fix itself plus the commit message is the acknowledgement.
 
@@ -176,8 +213,4 @@ gh pr comment {number} --body "@greptile review this"
 
 If the score is **4/5 or higher, do NOT trigger a re-review** — a 4/5 or 5/5 is good enough; stop after fixing/replying to the outstanding comments. (Still address any P1/P2 comments the 4/5 review raised before stopping; just don't ask Greptile to re-review afterward.)
 
-**If you triggered a re-review, the skill is NOT complete.** The re-review will **not** appear as a new comment — Greptile **edits the existing summary comment in-place** (see the CRITICAL note in Step 2(B)). So "when the new review lands" means: poll until the summary's linked commit SHA (`blob/<sha>` in the body) equals `git rev-parse HEAD`, **or** its `updated_at` advances past the time you pushed your fixes. Do not wait for a second comment — one will never come — and do not mistake an unchanged `created_at` for "no re-review."
-
-Once the summary's SHA matches HEAD, **return to Step 2 and re-run BOTH (A) and (B) against that updated summary** — including the mechanical `Comments Outside Diff` extraction. Re-reviews routinely introduce NEW `Comments Outside Diff` items and inline threads that did not exist in the first review; a clean first pass does NOT imply a clean re-review. Keep looping (fix → re-review → re-check Step 2) until a re-review whose SHA matches HEAD returns with (A) empty AND `Comments Outside Diff (0)` (or 5/5). Only then is the skill done.
-
-If the summary's linked SHA still lags HEAD after a reasonable wait, the re-review is simply queued/in-progress — keep polling on the loop; this is NOT evidence that Greptile has stopped reviewing.
+**If you triggered a re-review, the skill is NOT complete.** Go back to Step 1.5, which waits until Greptile rewrites its summary comment after your request, then **re-run BOTH (A) and (B) of Step 2 against that updated summary**, including the mechanical `Comments Outside Diff` extraction. Re-reviews routinely introduce NEW `Comments Outside Diff` items and inline threads that did not exist in the first review; a clean first pass does NOT imply a clean re-review. Keep looping (fix → re-review → Step 1.5) until a re-review returns with (A) empty AND `Comments Outside Diff (0)`, or a score of 4/5 or higher with every finding answered. Only then is the skill done.
