@@ -36,13 +36,13 @@ echo "Greptile: $state"
 It returns at once when the review is already in, and also waits out a requested re-review. A push alone does not make Greptile review again, so it never waits for one.
 
 - **Claude Code session:** run it with `run_in_background: true`. You are woken when it exits; continue then. Until then the review is pending, so do not report a result.
-- **One-shot run** (`claude -p`, `codex exec`, `outside-voice`, a subagent): run it in the foreground, because nothing wakes you. If your tool cuts it off, run it again.
+- **One-shot run** (`claude -p`, `codex exec`, `outside-voice`, a subagent): run it in the foreground, because nothing wakes you. If your tool cuts it off, run it again until 15 minutes have passed in total, then treat it as `TIMED_OUT`.
 
 | It prints | Do this |
 |---|---|
 | `REVIEWED` | Continue to Step 2. |
 | `SKIPPED` | Greptile declined this PR. Continue to Step 2 for the other reviewers, and say Greptile skipped it. |
-| `TIMED_OUT` | Continue to Step 2, and report "Greptile has not reviewed after 15 minutes", never "no review comments". |
+| `TIMED_OUT` | Handle whatever Step 2 finds, then stop, and report "Greptile has not reviewed after 15 minutes", never "no review comments". If you had asked for a re-review, say it is still pending; the old summary does not count as its result. |
 
 ## Step 2: Check for unresolved review feedback
 
@@ -107,11 +107,11 @@ gh api repos/{owner}/{repo}/issues/{number}/comments \
   | sed 's/<[^>]*>//g' | grep -v '^[[:space:]]*$'
 ```
 
-The first line printed is `Comments Outside Diff (N)`. If `N` > 0, every numbered item below it is a real issue (P1/P2/P3 badge, file path, line range) that **never** appears in `reviewThreads` — treat each exactly like an inline review comment and fix it. Run both commands again for `claude[bot]` (`select(.user.login == "claude[bot]")`).
+The first line printed is `Comments Outside Diff (N)`. If `N` > 0, every numbered item below it is a real issue (P1/P2/P3 badge, file path, line range) that **never** appears in `reviewThreads` — treat each exactly like an inline review comment and triage it. Run both commands again for `claude[bot]` (`select(.user.login == "claude[bot]")`).
 
 **Stop ONLY if (A) is empty AND the extraction command above prints `Comments Outside Diff (0)` or no section at all.** If you have not actually run that command this pass, you are NOT done — never stop on a visual scan. If either (A) or (B) has items, proceed.
 
-> Note: items from (B) have no individual comment ID and no review thread — the reaction/reply/resolve dance in Step 4 does not apply to them. Just fix them, mention them in the commit message, and push.
+> Note: items from (B) have no individual comment ID and no review thread — the reaction/reply/resolve dance in Step 4 does not apply to them. Fix the ones triage says to fix, mention them in the commit message, and push. List each one you decline, with its reason, in your report.
 
 ## Step 3: Fetch review comments
 
@@ -213,4 +213,4 @@ gh pr comment {number} --body "@greptile review this"
 
 If the score is **4/5 or higher, do NOT trigger a re-review** — a 4/5 or 5/5 is good enough; stop after fixing/replying to the outstanding comments. (Still address any P1/P2 comments the 4/5 review raised before stopping; just don't ask Greptile to re-review afterward.)
 
-**If you triggered a re-review, the skill is NOT complete.** Go back to Step 1.5, which waits until Greptile rewrites its summary comment after your request, then **re-run BOTH (A) and (B) of Step 2 against that updated summary**, including the mechanical `Comments Outside Diff` extraction. Re-reviews routinely introduce NEW `Comments Outside Diff` items and inline threads that did not exist in the first review; a clean first pass does NOT imply a clean re-review. Keep looping (fix → re-review → Step 1.5) until a re-review returns with (A) empty AND `Comments Outside Diff (0)`, or a score of 4/5 or higher with every finding answered. Only then is the skill done.
+**If you triggered a re-review, the skill is NOT complete.** Go back to Step 1.5, which waits until Greptile rewrites its summary comment after your request, then **re-run BOTH (A) and (B) of Step 2 against that updated summary**, including the mechanical `Comments Outside Diff` extraction. Re-reviews routinely introduce NEW `Comments Outside Diff` items and inline threads that did not exist in the first review; a clean first pass does NOT imply a clean re-review. Keep looping (fix → re-review → Step 1.5) until a re-review returns no finding you have not already fixed or declined, or a score of 4/5 or higher with every finding answered. A declined finding that comes back is still declined: never request a re-review because of it. Only then is the skill done.
