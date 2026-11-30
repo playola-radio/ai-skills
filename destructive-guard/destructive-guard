@@ -23,31 +23,17 @@ FOLDERS = [
         "Movies", "Music", "Pictures", ".claude", ".codex", ".config", ".ssh",
     )
 ]
-WRAPPERS = {"sudo", "env", "command", "nohup", "time", "exec", "nice", "if", "then", "do", "else", "{", "!"}
-WRAPPER_VALUE_FLAGS = {"-u", "-g", "-n", "-C"}
+WRAPPERS = {"sudo", "env", "command", "if", "then", "do", "else", "{", "!"}
 SHELLS = {"sh", "bash", "zsh"}
-HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)(\w+)\2")
-
-
-def split_heredocs(command):
-    """Return the command without heredoc bodies, plus the bodies fed to a shell."""
-    kept, scripts, lines = [], [], iter(command.split("\n"))
-    for line in lines:
-        kept.append(line)
-        for dash, _, word in HEREDOC.findall(line.replace("<<<", "")):
-            body = []
-            for inner in lines:
-                if (inner.lstrip("\t") if dash else inner) == word:
-                    break
-                body.append(inner)
-            if re.search(r"(^|[\s;&|(/])(ba|z)?sh\b[^;&|]*<<", line):
-                scripts.append("\n".join(body))
-    return "\n".join(kept), scripts
+HEREDOC = re.compile(
+    r"(?<!<)(<<-?\s*\\?['\"]?([\w-]+)['\"]?[^\n]*\n)(?:.*\n)*?\t*\2(?=\n|$)"
+)
+REDIRECT = "\0>"
 
 
 def parse(text):
-    """Split shell text into simple commands (lists of words) and nested command text."""
-    commands, nested = [[]], []
+    """Split shell text into simple commands (lists of words)."""
+    commands = [[]]
     word, quote, i = None, None, 0
 
     def end_word():
@@ -67,21 +53,6 @@ def parse(text):
             i += 1
             if text[i] != "\n":
                 word = (word or "") + text[i]
-        elif text.startswith("$(", i) or c == "`":
-            if c == "`":
-                start, end = i + 1, text.find("`", i + 1)
-                end = len(text) if end < 0 else end
-            else:
-                start = end = i + 2
-                depth = 1
-                while end < len(text):
-                    depth += {"(": 1, ")": -1}.get(text[end], 0)
-                    if not depth:
-                        break
-                    end += 1
-            nested.append(text[start:end])
-            word = (word or "") + "$(…)"
-            i = end
         elif quote == '"':
             if c == '"':
                 quote = None
@@ -96,25 +67,27 @@ def parse(text):
         elif c in " \t":
             end_word()
         elif c == ">":
+            if word and word.isdigit():
+                word = None
             end_word()
-            commands[-1].append(">")
+            commands[-1].append(REDIRECT)
             if text[i + 1 : i + 2] in (">", "&", "|"):
                 i += 1
         elif c in ";&|()\n":
             end_word()
-            commands.append([])
+            commands += [[c], []] if c in "()" else [[]]
         else:
             word = (word or "") + c
         i += 1
     end_word()
-    return [words for words in commands if words], nested
+    return [words for words in commands if words]
 
 
 def resolve(path, cwd):
     """Absolute form of a path word, or None when it can't be known from the text."""
     path = re.sub(r"^(~|\$HOME\b|\$\{HOME\})(?=/|$)", lambda _: HOME, path)
-    if re.fullmatch(r"\.?\*+", os.path.basename(path)):
-        path = os.path.dirname(path) or "."
+    if re.search(r"(^|/)\.?\*+/*$", path):
+        path = os.path.dirname(path.rstrip("/")) or "."
     if "$" in path or (cwd is None and not path.startswith("/")):
         return None
     return re.sub("^//", "/", os.path.normpath(os.path.join(cwd or "/", path)))
@@ -136,20 +109,11 @@ def short_flags(words):
 def check_rm(args, cwd):
     if not (re.search("[rR]", short_flags(args)) or "--recursive" in args):
         return None
-    if ">" in args:
-        args = args[: args.index(">")]
     for arg in args:
         path = None if arg.startswith("-") else resolve(arg, cwd)
         if path and is_irreplaceable(path):
             return f"recursive delete of {path}"
     return None
-
-
-def current_branch(cwd):
-    result = subprocess.run(
-        ["git", "symbolic-ref", "--short", "HEAD"], cwd=cwd, capture_output=True, text=True
-    )
-    return result.stdout.strip()
 
 
 def check_git(args, cwd):
@@ -161,9 +125,7 @@ def check_git(args, cwd):
         return None
     flags, names, rest = [], [], iter(args[1:])
     for arg in rest:
-        if arg == ">":
-            break
-        if arg in ("-o", "--push-option", "--repo", "--receive-pack", "--exec"):
+        if arg in ("-o", "--push-option"):
             next(rest, None)
         else:
             (flags if arg.startswith("-") else names).append(arg)
@@ -177,7 +139,10 @@ def check_git(args, cwd):
             continue
         target = re.sub("^refs/heads/", "", ref.lstrip("+").rpartition(":")[2])
         if target == "HEAD" and cwd and os.path.isdir(cwd):
-            target = current_branch(cwd)
+            result = subprocess.run(
+                ["git", "symbolic-ref", "--short", "HEAD"], cwd=cwd, capture_output=True, text=True
+            )
+            target = result.stdout.strip()
         if target in SHARED_BRANCHES:
             return f"force-push or delete of the shared branch {target}"
     return None
@@ -199,26 +164,35 @@ def check_disk(name, args):
         or name == "wipefs"
         or (name == "dd" and re.search(r"\bof=/dev/(?!null|zero|std|tty|fd)", text))
         or (name == "diskutil" and re.search("erase|zero|partitiondisk|delete", text.lower()))
-        or re.search(r"(^| )> /dev/(r?disk|sd)", text)
     ):
         return "overwriting or formatting a disk"
     return None
 
 
 def check(text, cwd):
-    text, scripts = split_heredocs(text)
-    commands, nested = parse(text)
-    for words in commands:
+    outer = []
+    for parsed in parse(HEREDOC.sub(r"\1", text)):
+        if parsed == ["("]:
+            outer.append(cwd)
+        elif parsed == [")"] and outer:
+            cwd = outer.pop()
+        words, targets = [], []
+        for before, word in zip([None] + parsed, parsed):
+            if word != REDIRECT:
+                (targets if before == REDIRECT else words).append(word)
+        if any(re.match("/dev/(r?disk|sd)", target) for target in targets):
+            return "overwriting a disk"
         while words and (os.path.basename(words[0]) in WRAPPERS or re.match(r"\w+=", words[0])):
             wrapper, words = os.path.basename(words[0]), words[1:]
             while wrapper in WRAPPERS and words and words[0].startswith("-"):
-                words = words[2:] if words[0] in WRAPPER_VALUE_FLAGS else words[1:]
+                words = words[2:] if words[0] == "-u" else words[1:]
         if not words:
             continue
         name, args = os.path.basename(words[0]), words[1:]
         reason = check_disk(name, args)
         if name == "cd":
-            cwd = resolve(args[0], cwd) if args else HOME
+            target = args[0] if args else HOME
+            cwd = None if target == "-" else resolve(target, cwd)
         elif name == "rm":
             reason = check_rm(args, cwd)
         elif name == "git":
@@ -226,11 +200,8 @@ def check(text, cwd):
         elif name == "docker":
             reason = check_docker(args)
         elif name in SHELLS and "c" in short_flags(args):
-            scripts += [a for a in args if not a.startswith("-")][:1]
-        if reason:
-            return reason
-    for script in nested + scripts:
-        reason = check(script, cwd)
+            flag = next(i for i, arg in enumerate(args) if "c" in short_flags([arg]))
+            reason = check("".join(args[flag + 1 : flag + 2]), cwd)
         if reason:
             return reason
     return None

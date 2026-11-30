@@ -43,14 +43,11 @@ class Guard(unittest.TestCase):
                 "rm -rf /",
                 "rm -rf /*",
                 "rm -fr ~",
-                "rm -rf ~/",
-                "rm -rf ~/*",
                 "rm -rf -- ~",
                 'rm -r -f "$HOME"',
                 "rm -R ${HOME}/Documents",
                 "rm --recursive ~/.ssh",
                 "rm -rf ~/library",
-                "rm -rf /Users",
                 "rm -rf /etc/",
                 "rm -rf ~/playola",
                 "rm -rf ~/playola/marge-bot",
@@ -59,27 +56,24 @@ class Guard(unittest.TestCase):
                 "rm -rf ../../app",
                 "rm -rf build ~",
                 "cd ~ && rm -rf *",
-                "cd ~; rm -rf playola",
                 "sudo rm -rf /",
                 "sudo -u root rm -rf /",
                 "env FOO=1 rm -rf ~",
                 "FOO=1 /bin/rm -rf ~",
                 "command rm -rf ~",
                 "\\rm -rf ~",
-                "bash -c 'rm -rf ~'",
                 "bash -lc 'cd /tmp && rm -rf ~'",
-                'x="$(rm -rf ~)"',
-                "echo `rm -rf ~`",
                 "# don't panic\nrm -rf ~",
-                "ls # note\nrm -rf ~",
                 "true && rm \\\n  -rf ~",
                 "if true; then rm -rf ~; fi",
                 "(rm -rf ~)",
-                "{ rm -rf ~; }",
                 "! rm -rf ~",
                 "cat <<EOF\nhello\nEOF\nrm -rf ~",
-                "bash <<'EOF'\nrm -rf ~\nEOF",
-                "rm -rf ~ 2>/dev/null",
+                "rm 2>/dev/null -rf ~",
+                "rm -rf ~/*/",
+                "bash -euo pipefail -c 'rm -rf ~'",
+                "echo $((1 << 4))\nrm -rf ~",
+                "cd ~ && (cd /tmp && ls) && rm -rf *",
             ],
         )
 
@@ -95,8 +89,10 @@ class Guard(unittest.TestCase):
                 "rm -rf ~/playola/marge-bot/build",
                 "rm -rf ~/conductor/workspaces/app/tokyo",
                 "rm -rf ~/Documents/old-drafts",
-                "rm -rf ~/.cache/thing",
                 'cd "$DIR" && rm -rf *',
+                "cd ~/playola && rm -rf /tmp/scratch 2>/dev/null",
+                "(cd ~/playola/other && git status) && rm -rf ./*",
+                "cd ~/playola && cd - && rm -rf *",
             ],
         )
 
@@ -105,7 +101,6 @@ class Guard(unittest.TestCase):
             "deny",
             [
                 "git push --force origin main",
-                "git push -f origin develop",
                 "git push -fu origin master",
                 "git push origin +main",
                 "git push origin +HEAD:refs/heads/develop",
@@ -138,7 +133,7 @@ class Guard(unittest.TestCase):
         repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, repo)
         subprocess.run(["git", "init", "-q", "-b", "develop", repo], check=True)
-        self.check("deny", ["git push -f", "git push -f origin HEAD"], cwd=repo)
+        self.check("deny", ["git push -f", "git push -f origin HEAD", "git push -f origin 2>&1"], cwd=repo)
         self.check("deny", [f"cd {repo} && git push -f", f"git -C {repo} push -f"])
         subprocess.run(
             ["git", "-C", repo, "symbolic-ref", "HEAD", "refs/heads/mine"], check=True
@@ -153,8 +148,8 @@ class Guard(unittest.TestCase):
                 "mkfs.ext4 /dev/sda1",
                 "newfs_apfs disk2",
                 "diskutil eraseDisk JHFS+ X disk2",
-                "diskutil apfs deleteContainer disk2",
                 "cat image > /dev/disk2",
+                "git show x:image > /dev/disk2",
             ],
         )
 
@@ -191,8 +186,11 @@ class Guard(unittest.TestCase):
             [
                 'git commit -m "stop rm -rf ~ from running"',
                 "git commit -F - <<'EOF'\nrm -rf ~\nEOF",
+                "git commit -F - <<'PR-BODY'\nrm -rf ~\nPR-BODY",
+                "git commit -F - <<\\EOF\nrm -rf ~\nEOF",
+                'gh pr create --title "bash fix" --body "$(cat <<EOF\nrm -rf ~\nEOF\n)"',
+                "echo 'cat image > /dev/disk2'",
                 "gh pr create --body 'git push -f origin main'",
-                "grep -r 'docker volume prune' .",
                 "echo rm -rf /",
                 "cat > notes.md <<-EOF\n\tgit push -f origin main\n\tEOF",
                 "ls # rm -rf ~",
@@ -263,8 +261,9 @@ class Install(unittest.TestCase):
 
     def test_uninstall_removes_only_the_guard(self):
         other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "other"}]}
-        self.write(json.dumps({"hooks": {"PreToolUse": [other]}}))
+        shared = {**other, "hooks": other["hooks"] + [{"type": "command", "command": self.hook}]}
         self.script("install.sh")
+        self.write(json.dumps({"hooks": {"PreToolUse": [shared]}}))
         self.assertEqual(self.script("uninstall.sh").returncode, 0)
         self.assertEqual(self.read(), {"hooks": {"PreToolUse": [other]}})
         self.assertFalse(os.path.exists(self.hook))

@@ -72,7 +72,7 @@ settings="$HOME/.claude/settings.json"
 mkdir -p "$HOME/.claude/hooks"
 [ -e "$settings" ] || echo '{}' > "$settings"
 updated="$(jq --arg guard "$guard" '.hooks.PreToolUse |=
-  ((. // []) | map(select(any(.hooks[]?; .command == $guard) | not))
+  ((. // []) | map(.hooks |= map(select(.command != $guard)) | select(.hooks != []))
    + [{matcher: "Bash", hooks: [{type: "command", command: $guard, timeout: 10}]}])' "$settings")"
 install -m 755 "$REPO_DIR/destructive-guard/destructive-guard" "$guard"
 printf '%s\n' "$updated" > "$settings"
