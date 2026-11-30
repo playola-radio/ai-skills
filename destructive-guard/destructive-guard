@@ -23,7 +23,7 @@ FOLDERS = [
         "Movies", "Music", "Pictures", ".claude", ".codex", ".config", ".ssh",
     )
 ]
-WRAPPERS = {"sudo", "env", "command", "if", "then", "do", "else", "{", "!"}
+WRAPPERS = {"sudo", "env", "command", "then", "do", "else", "{"}
 SHELLS = {"sh", "bash", "zsh"}
 HEREDOC = re.compile(
     r"(?<!<)(<<-?\s*\\?['\"]?([\w-]+)['\"]?[^\n]*\n)(?:.*\n)*?\t*\2(?=\n|$)"
@@ -90,7 +90,7 @@ def resolve(path, cwd):
         path = os.path.dirname(path.rstrip("/")) or "."
     if "$" in path or (cwd is None and not path.startswith("/")):
         return None
-    return re.sub("^//", "/", os.path.normpath(os.path.join(cwd or "/", path)))
+    return os.path.normpath(os.path.join(cwd or "/", path))
 
 
 def is_irreplaceable(path):
@@ -123,16 +123,12 @@ def check_git(args, cwd):
         args = args[2:] if args[0] in ("-C", "-c") else args[1:]
     if args[:1] != ["push"]:
         return None
-    flags, names, rest = [], [], iter(args[1:])
-    for arg in rest:
-        if arg in ("-o", "--push-option"):
-            next(rest, None)
-        else:
-            (flags if arg.startswith("-") else names).append(arg)
+    flags = [arg for arg in args[1:] if arg.startswith("-")]
+    names = [arg for arg in args[1:] if not arg.startswith("-")]
     short = short_flags(flags)
     force = "f" in short or any(re.match(r"--force(-with-lease)?(=|$)", f) for f in flags)
     delete = "d" in short or "--delete" in flags
-    if "--mirror" in flags or (force and "--all" in flags):
+    if "--mirror" in flags or (force and {"--all", "--branches"} & set(flags)):
         return "force-push of every branch"
     for ref in names[1:] or ["HEAD"]:
         if not (force or delete or ref[:1] in ("+", ":")):
@@ -185,13 +181,13 @@ def check(text, cwd):
         while words and (os.path.basename(words[0]) in WRAPPERS or re.match(r"\w+=", words[0])):
             wrapper, words = os.path.basename(words[0]), words[1:]
             while wrapper in WRAPPERS and words and words[0].startswith("-"):
-                words = words[2:] if words[0] == "-u" else words[1:]
+                words = words[1:]
         if not words:
             continue
         name, args = os.path.basename(words[0]), words[1:]
         reason = check_disk(name, args)
         if name == "cd":
-            target = args[0] if args else HOME
+            target = next((a for a in args if a not in ("-P", "-L", "--")), HOME)
             cwd = None if target == "-" else resolve(target, cwd)
         elif name == "rm":
             reason = check_rm(args, cwd)
