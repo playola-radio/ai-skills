@@ -39,5 +39,15 @@ for tool_name in outside-voice factory; do
   fi
 done
 
+guard="$HOME/.claude/hooks/destructive-guard"
+settings="$HOME/.claude/settings.json"
+if [ -e "$guard" ]; then
+  updated="$(jq --arg guard "$guard" '.hooks.PreToolUse |=
+    ((. // []) | map(.hooks |= map(select(.command != $guard)) | select(.hooks != [])))' "$settings")"
+  printf '%s\n' "$updated" > "$settings"
+  rm "$guard"
+  echo "  removed: $guard"
+fi
+
 echo ""
 echo "Done. $removed symlink(s) removed."

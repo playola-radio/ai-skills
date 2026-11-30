@@ -65,6 +65,19 @@ if [ ! -e "$ov_config" ]; then
   echo "  created:   $ov_config"
 fi
 
+# The guard is copied, not linked: a link would vanish whenever this checkout is
+# on a branch without it, and Claude Code ignores a hook it cannot find.
+guard="$HOME/.claude/hooks/destructive-guard"
+settings="$HOME/.claude/settings.json"
+mkdir -p "$HOME/.claude/hooks"
+[ -e "$settings" ] || echo '{}' > "$settings"
+updated="$(jq --arg guard "$guard" '.hooks.PreToolUse |=
+  ((. // []) | map(.hooks |= map(select(.command != $guard)) | select(.hooks != []))
+   + [{matcher: "Bash", hooks: [{type: "command", command: $guard, timeout: 10}]}])' "$settings")"
+install -m 755 "$REPO_DIR/destructive-guard/destructive-guard" "$guard"
+printf '%s\n' "$updated" > "$settings"
+echo "  installed: $guard"
+
 echo ""
 echo "Done. $linked link(s) created/refreshed, $skipped skipped."
 command -v jq >/dev/null 2>&1 || echo "Note: outside-voice requires jq (e.g. brew install jq)."
