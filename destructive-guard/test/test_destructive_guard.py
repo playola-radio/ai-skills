@@ -71,6 +71,7 @@ class Guard(unittest.TestCase):
                 "echo $((1 << 4))\nrm -rf ~",
                 "cd ~ && (cd /tmp && ls) && rm -rf *",
                 "cd -P ~ && rm -rf *",
+                "rm -rf ~/Doc*",
             ],
         )
 
@@ -110,6 +111,7 @@ class Guard(unittest.TestCase):
                 "git push --mirror",
                 "git push --force --all",
                 "git push --force --branches",
+                "git push origin +:",
             ],
         )
 
@@ -123,6 +125,7 @@ class Guard(unittest.TestCase):
                 "git push -f origin main-nav-fix",
                 "git push -f origin main:my-feature",
                 "git log --grep push -f main",
+                "git push --force --dry-run origin main",
             ],
         )
 
@@ -146,6 +149,7 @@ class Guard(unittest.TestCase):
                 "newfs_apfs disk2",
                 "diskutil eraseDisk JHFS+ X disk2",
                 "git show x:image > /dev/disk2",
+                "cat image > /dev/nvme0n1",
             ],
         )
 
@@ -167,6 +171,7 @@ class Guard(unittest.TestCase):
                 "docker volume prune -f",
                 "docker system prune -af --volumes",
                 "docker --context colima volume prune",
+                "docker system prune -af --volumes=true",
             ],
         )
 

@@ -6,6 +6,7 @@ the command runs anyway. It is a safety net against mistakes, not a sandbox: a
 command that hides what it does (a script file, an unexpanded variable) passes.
 """
 
+import fnmatch
 import json
 import os
 import re
@@ -98,7 +99,7 @@ def is_irreplaceable(path):
     parents = [p.lower().rstrip("/") for p in PARENTS]
     protected = parents + [f.lower() for f in FOLDERS]
     return os.path.dirname(path).rstrip("/") in parents or any(
-        (p + "/").startswith(path + "/") for p in protected
+        (p + "/").startswith(path + "/") or fnmatch.fnmatch(p, path) for p in protected
     )
 
 
@@ -126,11 +127,15 @@ def check_git(args, cwd):
     flags = [arg for arg in args[1:] if arg.startswith("-")]
     names = [arg for arg in args[1:] if not arg.startswith("-")]
     short = short_flags(flags)
+    if "n" in short or "--dry-run" in flags:
+        return None
     force = "f" in short or any(re.match(r"--force(-with-lease)?(=|$)", f) for f in flags)
     delete = "d" in short or "--delete" in flags
     if "--mirror" in flags or (force and {"--all", "--branches"} & set(flags)):
         return "force-push of every branch"
     for ref in names[1:] or ["HEAD"]:
+        if (force or ref.startswith("+")) and ref.lstrip("+") == ":":
+            return "force-push of every branch"
         if not (force or delete or ref[:1] in ("+", ":")):
             continue
         target = re.sub("^refs/heads/", "", ref.lstrip("+").rpartition(":")[2])
@@ -147,7 +152,7 @@ def check_git(args, cwd):
 def check_docker(args):
     text = " ".join(args)
     if re.search(r"\bvolume prune\b", text) or (
-        re.search(r"\bsystem prune\b", text) and "--volumes" in args
+        re.search(r"\bsystem prune\b", text) and {"--volumes", "--volumes=true"} & set(args)
     ):
         return "deleting every unused Docker volume (other workspaces' databases)"
     return None
@@ -176,7 +181,7 @@ def check(text, cwd):
         for before, word in zip([None] + parsed, parsed):
             if word != REDIRECT:
                 (targets if before == REDIRECT else words).append(word)
-        if any(re.match("/dev/(r?disk|sd)", target) for target in targets):
+        if any(re.match("/dev/(r?disk|sd|nvme)", target) for target in targets):
             return "overwriting a disk"
         while words and (os.path.basename(words[0]) in WRAPPERS or re.match(r"\w+=", words[0])):
             wrapper, words = os.path.basename(words[0]), words[1:]
