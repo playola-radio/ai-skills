@@ -20,7 +20,7 @@ To pick up updates: `git pull` in this repo. Symlinks already point here, so no 
 ./uninstall.sh
 ```
 
-Removes only symlinks pointing into this repo; leaves your other skills alone.
+Removes only symlinks pointing into this repo, and the destructive-command guard; leaves your other skills alone.
 
 ## Skills
 
@@ -34,6 +34,17 @@ Removes only symlinks pointing into this repo; leaves your other skills alone.
 | `fix-review` | repo agent | Fetch and address Claude review comments on the current branch's PR |
 | `review-pr` | repo agent | Review the current branch against the PR review checklist |
 | [`ux-evidence`](ux-evidence/SKILL.md) | repo agent | Record before/after screenshots or video of a visible change in the web or iPhone app and attach them to the PR |
+
+## Destructive-command guard
+
+`destructive-guard/` is a Claude Code hook that refuses the few commands nothing can undo: recursively deleting the
+home folder, a top-level system or personal folder, or a whole repo or workspace set under `~/playola` and
+`~/conductor`; force-pushing or deleting `main`, `master` or `develop`; overwriting a disk; and deleting every unused
+Docker volume. It only denies, because a question does nothing when permission prompts are off. It catches mistakes
+and is not a sandbox.
+
+`./install.sh` copies it to `~/.claude/hooks/` and registers it in `~/.claude/settings.json` (requires `jq`). After
+changing it, run `python3 destructive-guard/test/test_destructive_guard.py` and then `./install.sh` again.
 
 ## The factory and `design-feature`
 

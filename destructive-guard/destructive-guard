@@ -1,0 +1,260 @@
+#!/usr/bin/python3 -I
+"""Claude Code PreToolUse hook: refuse the few shell commands nothing can undo.
+
+It only ever denies. "Ask" is useless when permission prompts are off, because
+the command runs anyway. It is a safety net against mistakes, not a sandbox: a
+command that hides what it does (a script file, an unexpanded variable) passes.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+SHARED_BRANCHES = {"main", "master", "develop"}
+# Deleting one of these, anything above it, or any direct child of PARENTS is refused.
+PARENTS = ["/", HOME + "/playola", HOME + "/conductor", HOME + "/conductor/workspaces"]
+FOLDERS = [
+    HOME + "/" + name
+    for name in (
+        "Applications", "Desktop", "Documents", "Downloads", "Dropbox", "Library",
+        "Movies", "Music", "Pictures", ".claude", ".codex", ".config", ".ssh",
+    )
+]
+WRAPPERS = {"sudo", "env", "command", "nohup", "time", "exec", "nice", "if", "then", "do", "else", "{", "!"}
+WRAPPER_VALUE_FLAGS = {"-u", "-g", "-n", "-C"}
+SHELLS = {"sh", "bash", "zsh"}
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)(\w+)\2")
+
+
+def split_heredocs(command):
+    """Return the command without heredoc bodies, plus the bodies fed to a shell."""
+    kept, scripts, lines = [], [], iter(command.split("\n"))
+    for line in lines:
+        kept.append(line)
+        for dash, _, word in HEREDOC.findall(line.replace("<<<", "")):
+            body = []
+            for inner in lines:
+                if (inner.lstrip("\t") if dash else inner) == word:
+                    break
+                body.append(inner)
+            if re.search(r"(^|[\s;&|(/])(ba|z)?sh\b[^;&|]*<<", line):
+                scripts.append("\n".join(body))
+    return "\n".join(kept), scripts
+
+
+def parse(text):
+    """Split shell text into simple commands (lists of words) and nested command text."""
+    commands, nested = [[]], []
+    word, quote, i = None, None, 0
+
+    def end_word():
+        nonlocal word
+        if word is not None:
+            commands[-1].append(word)
+        word = None
+
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+            else:
+                word += c
+        elif c == "\\" and i + 1 < len(text):
+            i += 1
+            if text[i] != "\n":
+                word = (word or "") + text[i]
+        elif text.startswith("$(", i) or c == "`":
+            if c == "`":
+                start, end = i + 1, text.find("`", i + 1)
+                end = len(text) if end < 0 else end
+            else:
+                start = end = i + 2
+                depth = 1
+                while end < len(text):
+                    depth += {"(": 1, ")": -1}.get(text[end], 0)
+                    if not depth:
+                        break
+                    end += 1
+            nested.append(text[start:end])
+            word = (word or "") + "$(…)"
+            i = end
+        elif quote == '"':
+            if c == '"':
+                quote = None
+            else:
+                word += c
+        elif c in "'\"":
+            quote, word = c, word or ""
+        elif c == "#" and word is None:
+            newline = text.find("\n", i)
+            i = len(text) if newline < 0 else newline
+            continue
+        elif c in " \t":
+            end_word()
+        elif c == ">":
+            end_word()
+            commands[-1].append(">")
+            if text[i + 1 : i + 2] in (">", "&", "|"):
+                i += 1
+        elif c in ";&|()\n":
+            end_word()
+            commands.append([])
+        else:
+            word = (word or "") + c
+        i += 1
+    end_word()
+    return [words for words in commands if words], nested
+
+
+def resolve(path, cwd):
+    """Absolute form of a path word, or None when it can't be known from the text."""
+    path = re.sub(r"^(~|\$HOME\b|\$\{HOME\})(?=/|$)", lambda _: HOME, path)
+    if re.fullmatch(r"\.?\*+", os.path.basename(path)):
+        path = os.path.dirname(path) or "."
+    if "$" in path or (cwd is None and not path.startswith("/")):
+        return None
+    return re.sub("^//", "/", os.path.normpath(os.path.join(cwd or "/", path)))
+
+
+def is_irreplaceable(path):
+    path = path.lower().rstrip("/")
+    parents = [p.lower().rstrip("/") for p in PARENTS]
+    protected = parents + [f.lower() for f in FOLDERS]
+    return os.path.dirname(path).rstrip("/") in parents or any(
+        (p + "/").startswith(path + "/") for p in protected
+    )
+
+
+def short_flags(words):
+    return "".join(w[1:] for w in words if re.match(r"-[A-Za-z]", w))
+
+
+def check_rm(args, cwd):
+    if not (re.search("[rR]", short_flags(args)) or "--recursive" in args):
+        return None
+    if ">" in args:
+        args = args[: args.index(">")]
+    for arg in args:
+        path = None if arg.startswith("-") else resolve(arg, cwd)
+        if path and is_irreplaceable(path):
+            return f"recursive delete of {path}"
+    return None
+
+
+def current_branch(cwd):
+    result = subprocess.run(
+        ["git", "symbolic-ref", "--short", "HEAD"], cwd=cwd, capture_output=True, text=True
+    )
+    return result.stdout.strip()
+
+
+def check_git(args, cwd):
+    while args and args[0].startswith("-"):
+        if args[0] == "-C" and len(args) > 1:
+            cwd = resolve(args[1], cwd)
+        args = args[2:] if args[0] in ("-C", "-c") else args[1:]
+    if args[:1] != ["push"]:
+        return None
+    flags, names, rest = [], [], iter(args[1:])
+    for arg in rest:
+        if arg == ">":
+            break
+        if arg in ("-o", "--push-option", "--repo", "--receive-pack", "--exec"):
+            next(rest, None)
+        else:
+            (flags if arg.startswith("-") else names).append(arg)
+    short = short_flags(flags)
+    force = "f" in short or any(re.match(r"--force(-with-lease)?(=|$)", f) for f in flags)
+    delete = "d" in short or "--delete" in flags
+    if "--mirror" in flags or (force and "--all" in flags):
+        return "force-push of every branch"
+    for ref in names[1:] or ["HEAD"]:
+        if not (force or delete or ref[:1] in ("+", ":")):
+            continue
+        target = re.sub("^refs/heads/", "", ref.lstrip("+").rpartition(":")[2])
+        if target == "HEAD" and cwd and os.path.isdir(cwd):
+            target = current_branch(cwd)
+        if target in SHARED_BRANCHES:
+            return f"force-push or delete of the shared branch {target}"
+    return None
+
+
+def check_docker(args):
+    text = " ".join(args)
+    if re.search(r"\bvolume prune\b", text) or (
+        re.search(r"\bsystem prune\b", text) and "--volumes" in args
+    ):
+        return "deleting every unused Docker volume (other workspaces' databases)"
+    return None
+
+
+def check_disk(name, args):
+    text = " ".join(args)
+    if (
+        name.startswith(("mkfs", "newfs"))
+        or name == "wipefs"
+        or (name == "dd" and re.search(r"\bof=/dev/(?!null|zero|std|tty|fd)", text))
+        or (name == "diskutil" and re.search("erase|zero|partitiondisk|delete", text.lower()))
+        or re.search(r"(^| )> /dev/(r?disk|sd)", text)
+    ):
+        return "overwriting or formatting a disk"
+    return None
+
+
+def check(text, cwd):
+    text, scripts = split_heredocs(text)
+    commands, nested = parse(text)
+    for words in commands:
+        while words and (os.path.basename(words[0]) in WRAPPERS or re.match(r"\w+=", words[0])):
+            wrapper, words = os.path.basename(words[0]), words[1:]
+            while wrapper in WRAPPERS and words and words[0].startswith("-"):
+                words = words[2:] if words[0] in WRAPPER_VALUE_FLAGS else words[1:]
+        if not words:
+            continue
+        name, args = os.path.basename(words[0]), words[1:]
+        reason = check_disk(name, args)
+        if name == "cd":
+            cwd = resolve(args[0], cwd) if args else HOME
+        elif name == "rm":
+            reason = check_rm(args, cwd)
+        elif name == "git":
+            reason = check_git(args, cwd)
+        elif name == "docker":
+            reason = check_docker(args)
+        elif name in SHELLS and "c" in short_flags(args):
+            scripts += [a for a in args if not a.startswith("-")][:1]
+        if reason:
+            return reason
+    for script in nested + scripts:
+        reason = check(script, cwd)
+        if reason:
+            return reason
+    return None
+
+
+def main():
+    try:
+        payload = json.load(sys.stdin)
+        reason = check(payload["tool_input"]["command"], payload["cwd"])
+    except Exception as error:
+        print(f"destructive-guard could not check this command: {error!r}", file=sys.stderr)
+        return 1
+    if reason:
+        message = (
+            f"Blocked by destructive-guard: {reason}. Do not work around this. "
+            "If it is really wanted, show the user the exact command and ask the user to run it."
+        )
+        decision = {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": message,
+        }
+        print(json.dumps({"hookSpecificOutput": decision}))
+    return 0
+
+
+sys.exit(main())
