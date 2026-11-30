@@ -127,8 +127,6 @@ def check_git(args, cwd):
     flags = [arg for arg in args[1:] if arg.startswith("-")]
     names = [arg for arg in args[1:] if not arg.startswith("-")]
     short = short_flags(flags)
-    if "n" in short or "--dry-run" in flags:
-        return None
     force = "f" in short or any(re.match(r"--force(-with-lease)?(=|$)", f) for f in flags)
     delete = "d" in short or "--delete" in flags
     if "--mirror" in flags or (force and {"--all", "--branches"} & set(flags)):

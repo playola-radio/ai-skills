@@ -112,6 +112,7 @@ class Guard(unittest.TestCase):
                 "git push --force --all",
                 "git push --force --branches",
                 "git push origin +:",
+                "git push --force -oci.variable=ENV=production origin main",
             ],
         )
 
@@ -125,7 +126,6 @@ class Guard(unittest.TestCase):
                 "git push -f origin main-nav-fix",
                 "git push -f origin main:my-feature",
                 "git log --grep push -f main",
-                "git push --force --dry-run origin main",
             ],
         )
 
