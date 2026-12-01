@@ -117,9 +117,9 @@ The first line printed is `Comments Outside Diff (N)`. If `N` > 0, every numbere
 gh pr checks {number} --json name,bucket,link --jq '.[] | select(.bucket != "pass" and .bucket != "skipping")'
 ```
 
-`fail` and `cancel` are work for Step 4. Name any check still `pending` in your report.
+`fail` is work for Step 4. Name any `cancel` or `pending` check in your report.
 
-**Stop ONLY if (A) is empty, (C) lists no `fail` or `cancel`, AND the extraction command above prints `Comments Outside Diff (0)` or no section at all.** If you have not actually run the extraction command this pass, you are NOT done — never stop on a visual scan. If (A), (B) or (C) has work, proceed.
+**Stop ONLY if (A) is empty, (C) lists no `fail`, AND the extraction command above prints `Comments Outside Diff (0)` or no section at all.** If you have not actually run the extraction command this pass, you are NOT done — never stop on a visual scan. If (A), (B) or (C) has work, proceed.
 
 > Note: items from (B) have no individual comment ID and no review thread — the reaction/reply/resolve dance in Step 4 does not apply to them. Fix the ones triage says to fix, mention them in the commit message, and push. List each one you decline, with its reason, in your report.
 
@@ -198,8 +198,8 @@ Work through each issue you are fixing, starting with FAILs:
 **Failing CI checks are fixed, not triaged.** Read the log and fix the cause. If no code change can fix it (a missing secret, an outage), report it.
 
 ```bash
-# {run_id} is the number after /runs/ in the check's link
-gh run view {run_id} --log-failed
+# {job_id} is the number after /job/ in the check's link; for a link without one, look where it points
+gh api repos/{owner}/{repo}/actions/jobs/{job_id}/logs | tail -200
 ```
 
 ## Step 5: Verify
@@ -210,7 +210,7 @@ After all fixes are applied, run the repo's formatter, linter, build and tests f
 
 1. Commit the fixes with a clear message (e.g., `fix: address PR review comments`)
 2. Push to the remote branch
-3. List what was fixed, what (if anything) was left for the user to decide, and any CI check that is not green.
+3. List what was fixed and what (if anything) was left for the user to decide.
 
 ## Step 7: Request re-review, then RE-CHECK (do not stop here)
 
@@ -222,4 +222,4 @@ gh pr comment {number} --body "@greptile review this"
 
 If the score is **4/5 or higher, do NOT trigger a re-review** — a 4/5 or 5/5 is good enough; stop after fixing/replying to the outstanding comments. (Still address any P1/P2 comments the 4/5 review raised before stopping; just don't ask Greptile to re-review afterward.)
 
-**If you triggered a re-review, the skill is NOT complete.** Go back to Step 1.5, which waits until Greptile rewrites its summary comment after your request, then **re-run BOTH (A) and (B) of Step 2 against that updated summary**, including the mechanical `Comments Outside Diff` extraction. Re-reviews routinely introduce NEW `Comments Outside Diff` items and inline threads that did not exist in the first review; a clean first pass does NOT imply a clean re-review. Keep looping (fix → re-review → Step 1.5) until a re-review returns no finding you have not already fixed or declined, or a score of 4/5 or higher with every finding answered. A declined finding that comes back is still declined: never request a re-review because of it. Only then is the skill done.
+**If you triggered a re-review, the skill is NOT complete.** Go back to Step 1.5, which waits until Greptile rewrites its summary comment after your request, then **re-run (A), (B) and (C) of Step 2 against that updated summary**, including the mechanical `Comments Outside Diff` extraction. Re-reviews routinely introduce NEW `Comments Outside Diff` items and inline threads that did not exist in the first review; a clean first pass does NOT imply a clean re-review. Keep looping (fix → re-review → Step 1.5) until a re-review returns no finding you have not already fixed or declined, or a score of 4/5 or higher with every finding answered, and (C) lists no `fail` you can fix. A declined finding that comes back is still declined: never request a re-review because of it. Only then is the skill done.
