@@ -199,7 +199,7 @@ Work through each issue you are fixing, starting with FAILs:
 
 ```bash
 # {job_id} is the number after /job/ in the check's link; for a link without one, look where it points
-gh api repos/{owner}/{repo}/actions/jobs/{job_id}/logs | tail -200
+gh run view --job {job_id} --log-failed   # only once its whole run has finished
 ```
 
 ## Step 5: Verify
