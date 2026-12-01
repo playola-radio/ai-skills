@@ -111,10 +111,6 @@ gh api repos/{owner}/{repo}/issues/{number}/comments \
 
 The first line printed is `Comments Outside Diff (N)`. If `N` > 0, every numbered item below it is a real issue (P1/P2/P3 badge, file path, line range) that **never** appears in `reviewThreads` — treat each exactly like an inline review comment and triage it. Run both commands again for `claude[bot]` (`select(.user.login == "claude[bot]")`).
 
-**Stop ONLY if (A) is empty, (C) lists no `fail` or `cancel`, AND the extraction command above prints `Comments Outside Diff (0)` or no section at all.** If you have not actually run that command this pass, you are NOT done — never stop on a visual scan. If (A), (B) or (C) has work, proceed.
-
-> Note: items from (B) have no individual comment ID and no review thread — the reaction/reply/resolve dance in Step 4 does not apply to them. Fix the ones triage says to fix, mention them in the commit message, and push. List each one you decline, with its reason, in your report.
-
 **(C) Failing CI checks:**
 
 ```bash
@@ -122,6 +118,10 @@ gh pr checks {number} --json name,bucket,link --jq '.[] | select(.bucket != "pas
 ```
 
 `fail` and `cancel` are work for Step 4. Name any check still `pending` in your report.
+
+**Stop ONLY if (A) is empty, (C) lists no `fail` or `cancel`, AND the extraction command above prints `Comments Outside Diff (0)` or no section at all.** If you have not actually run the extraction command this pass, you are NOT done — never stop on a visual scan. If (A), (B) or (C) has work, proceed.
+
+> Note: items from (B) have no individual comment ID and no review thread — the reaction/reply/resolve dance in Step 4 does not apply to them. Fix the ones triage says to fix, mention them in the commit message, and push. List each one you decline, with its reason, in your report.
 
 ## Step 3: Fetch review comments
 
@@ -198,7 +198,7 @@ Work through each issue you are fixing, starting with FAILs:
 **Failing CI checks are fixed, not triaged.** Read the log and fix the cause. If no code change can fix it (a missing secret, an outage), report it.
 
 ```bash
-gh run list --branch "$(git branch --show-current)" --limit 10 --json databaseId,name,conclusion --jq '.[] | select(.conclusion == "failure")'
+# {run_id} is the number after /runs/ in the check's link
 gh run view {run_id} --log-failed
 ```
 
