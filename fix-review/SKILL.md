@@ -199,7 +199,7 @@ Work through each issue you are fixing, starting with FAILs:
 
 ```bash
 # {job_id} is the number after /job/ in the check's link; for a link without one, look where it points
-gh run view --job {job_id} --log-failed   # only once its whole run has finished
+gh run view --job {job_id} --log-failed   # wait for its whole run to finish first
 ```
 
 ## Step 5: Verify
@@ -210,7 +210,7 @@ After all fixes are applied, run the repo's formatter, linter, build and tests f
 
 1. Commit the fixes with a clear message (e.g., `fix: address PR review comments`)
 2. Push to the remote branch
-3. List what was fixed and what (if anything) was left for the user to decide.
+3. Run (C) of Step 2 again. List what was fixed, what (if anything) was left for the user to decide, and any check that is not passing.
 
 ## Step 7: Request re-review, then RE-CHECK (do not stop here)
 
