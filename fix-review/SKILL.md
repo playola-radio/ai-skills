@@ -1,9 +1,11 @@
 ---
 name: fix-review
-description: Wait for Greptile to review the current branch's GitHub PR, then triage every review comment and fix the ones worth fixing
+description: Wait for Greptile to review the current branch's GitHub PR, then triage every review comment, fix the ones worth fixing, and fix failing CI checks
 ---
 
 # Fix PR Review Issues
+
+**The repo's own instructions win.** Read its `CLAUDE.md` and `AGENTS.md` first, and where they differ from this skill, follow them. One exception: this skill never merges the PR, even where they say it does.
 
 ## Step 1: Find the PR for the current branch
 
@@ -46,7 +48,7 @@ It returns at once when the review is already in, and also waits out a requested
 
 ## Step 2: Check for unresolved review feedback
 
-Greptile/Claude review bots post feedback in TWO places, and you MUST check BOTH. The most common failure mode of this skill is checking only (A), seeing nothing, and exiting while a P1/P2 sits unread in (B).
+Greptile/Claude review bots post feedback in TWO places, and you MUST check BOTH, plus CI (C). The most common failure mode of this skill is checking only (A), seeing nothing, and exiting while a P1/P2 sits unread in (B).
 
 **(A) Unresolved inline review threads** (comments attached to specific diff lines):
 
@@ -109,9 +111,17 @@ gh api repos/{owner}/{repo}/issues/{number}/comments \
 
 The first line printed is `Comments Outside Diff (N)`. If `N` > 0, every numbered item below it is a real issue (P1/P2/P3 badge, file path, line range) that **never** appears in `reviewThreads` — treat each exactly like an inline review comment and triage it. Run both commands again for `claude[bot]` (`select(.user.login == "claude[bot]")`).
 
-**Stop ONLY if (A) is empty AND the extraction command above prints `Comments Outside Diff (0)` or no section at all.** If you have not actually run that command this pass, you are NOT done — never stop on a visual scan. If either (A) or (B) has items, proceed.
+**Stop ONLY if (A) is empty, (C) lists no `fail` or `cancel`, AND the extraction command above prints `Comments Outside Diff (0)` or no section at all.** If you have not actually run that command this pass, you are NOT done — never stop on a visual scan. If (A), (B) or (C) has work, proceed.
 
 > Note: items from (B) have no individual comment ID and no review thread — the reaction/reply/resolve dance in Step 4 does not apply to them. Fix the ones triage says to fix, mention them in the commit message, and push. List each one you decline, with its reason, in your report.
+
+**(C) Failing CI checks:**
+
+```bash
+gh pr checks {number} --json name,bucket,link --jq '.[] | select(.bucket != "pass" and .bucket != "skipping")'
+```
+
+`fail` and `cancel` are work for Step 4. Name any check still `pending` in your report.
 
 ## Step 3: Fetch review comments
 
@@ -142,10 +152,9 @@ Triage every issue first, under the **Review triage** rule in the global `CLAUDE
 Work through each issue you are fixing, starting with FAILs:
 
 1. Read the referenced file to understand the full context
-2. Apply the fix following project conventions (reference the relevant skill if needed — e.g., the create-endpoint or create-lib skill for convention details)
-3. Verify the fix compiles: `make build-server`
-4. If tests were changed, verify they pass: `make test-server-file FILE=<changed_test_file>`
-5. After fixing, acknowledge the review comment and resolve the thread:
+2. Apply the fix following project conventions
+3. Verify the fix builds, and that any test you changed passes
+4. After fixing, acknowledge the review comment and resolve the thread:
    ```bash
    # Add a 👍 reaction
    gh api repos/{owner}/{repo}/pulls/comments/{comment_id}/reactions -f content="+1"
@@ -161,7 +170,7 @@ Work through each issue you are fixing, starting with FAILs:
 
    **Note:** items from Step 2 (B) "Comments Outside Diff" have no comment ID and no review thread. Skip the reaction/reply/resolve calls for those — the fix itself plus the commit message is the acknowledgement.
 
-6. After all comments are replied to, resolve the review threads:
+5. After all comments are replied to, resolve the review threads:
    ```bash
    # Get all review thread IDs and their associated comment IDs
    gh api graphql -f query='
@@ -186,22 +195,22 @@ Work through each issue you are fixing, starting with FAILs:
    gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "{thread_id}"}) { thread { isResolved } } }'
    ```
 
+**Failing CI checks are fixed, not triaged.** Read the log and fix the cause. If no code change can fix it (a missing secret, an outage), report it.
+
+```bash
+gh run list --branch "$(git branch --show-current)" --limit 10 --json databaseId,name,conclusion --jq '.[] | select(.conclusion == "failure")'
+gh run view {run_id} --log-failed
+```
+
 ## Step 5: Verify
 
-After all fixes are applied, run linters and tests for **all changed codebases** (not just server):
-
-1. Check which codebases have changes: `git diff --name-only HEAD~1` (or the relevant commit range)
-2. For each changed codebase, run the appropriate checks:
-   - **server**: `make prettier-all && make lint-server && make build-server && make test-server`
-   - **client**: `make lint-client && make test-client`
-   - **website**: `make lint-website && make test-website`
-3. Fix any lint or test failures before proceeding.
+After all fixes are applied, run the repo's formatter, linter, build and tests for **every part of the repo the fixes touched**. Use the commands its `CLAUDE.md` or `AGENTS.md` names; where they name none, use the ones in its CI workflows. Fix any failure before proceeding.
 
 ## Step 6: Commit and push
 
 1. Commit the fixes with a clear message (e.g., `fix: address PR review comments`)
 2. Push to the remote branch
-3. List what was fixed and what (if anything) was left for the user to decide.
+3. List what was fixed, what (if anything) was left for the user to decide, and any CI check that is not green.
 
 ## Step 7: Request re-review, then RE-CHECK (do not stop here)
 
