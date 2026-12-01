@@ -26,12 +26,8 @@ Removes only symlinks pointing into this repo, and the destructive-command guard
 
 | Skill | Runs in | What it does |
 |---|---|---|
-| `create-endpoint` | repo agent | REST endpoint with integration tests + OpenAPI docs |
-| `create-lib` | repo agent | Server library functions with TDD, one function at a time |
-| `create-model` | repo agent | Sequelize model with migration, types, associations, tests |
 | `create-release-pr` | repo agent | Analyze PRs merged to develop and create the release PR into main |
-| `diagnose-flaky` | repo agent | Diagnose and fix flaky server tests |
-| `fix-review` | repo agent | Wait for Greptile's review of the current branch's PR, then triage and fix what it found |
+| `fix-review` | repo agent | Wait for Greptile's review of the current branch's PR, then triage and fix what it found and any failing CI check |
 | `review-pr` | repo agent | Review the current branch against the PR review checklist |
 | [`ux-evidence`](ux-evidence/SKILL.md) | repo agent | Record before/after screenshots or video of a visible change in the web or iPhone app and attach them to the PR |
 
