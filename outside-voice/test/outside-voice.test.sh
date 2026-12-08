@@ -68,6 +68,7 @@ test_antigravity_read_review() {
   "$OV" -o "$T/out.txt" "review this" || { echo "FAIL: exit"; failures=$((failures + 1)); return; }
   check "read mode never skips permissions" lacks_arg agy --dangerously-skip-permissions
   check "read mode passes an allow-list" grep -q 'command(git diff)' "$T/agy.args"
+  check "read mode allows the read_file tool" grep -qF '"allow":["read_file(*)"' "$T/agy.args"
   check "read mode denies file writes" grep -qF '"deny":["write_file(*)"' "$T/agy.args"
   check "writes final answer" [ "$(cat "$T/out.txt")" = "the answer" ]
   check "prompt reaches agy" grep -q "review this" "$T/agy.args"
