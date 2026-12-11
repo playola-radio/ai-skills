@@ -84,6 +84,13 @@ run_antigravity() {
       deny: ["write_file(*)", "edit_file(*)", "replace_file_content(*)", "multi_replace_file_content(*)", "mcp(*)"]}}' \
       --args "${READ_COMMANDS[@]}")")
   fi
+  # agy limits commands to the workspace, and a git worktree keeps its git data in the main
+  # checkout's .git, so without this every git command fails ("gitfile does not point to a
+  # valid repository").
+  local git_dir
+  if git_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+    args+=(--add-dir "$git_dir")
+  fi
   [ -z "$schema" ] || args+=(--json-schema "$schema")
   local code=0
   agy "${args[@]}" < /dev/null > "$raw_file" || code=$?
