@@ -85,7 +85,7 @@ test_antigravity_write_mode() {
 
 test_antigravity_sees_worktree_git_dir() {
   setup
-  git init -q "$T/main" && git -C "$T/main" commit -q --allow-empty -m init
+  git init -q "$T/main" && git -C "$T/main" -c user.name=Test -c user.email=test@example.com commit -q --allow-empty -m init
   git -C "$T/main" worktree add -q "$T/wt"
   "$OV" -C "$T/wt" "x" >/dev/null
   check "adds the shared git dir of a worktree" \
