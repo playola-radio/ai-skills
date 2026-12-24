@@ -309,6 +309,13 @@ describe("recordEvidenceCase", () => {
       expect(ctx.deps.encodeVideo.mock.calls.map(([request]) => (request as { trim?: unknown }).trim)).toEqual([trim, undefined]);
     });
 
+    it("encodes each video at the frame size its capture reported", async () => {
+      const size = { width: 1440, height: 900 };
+      ctx.capture.mockResolvedValueOnce({ ...shots("base", []), videoSize: size }).mockResolvedValueOnce(shots("head", []));
+      await recordEvidenceCase(input, ctx.deps);
+      expect(ctx.deps.encodeVideo.mock.calls.map(([request]) => (request as { size?: unknown }).size)).toEqual([size, undefined]);
+    });
+
     it("fails when a functional capture has no video", async () => {
       ctx.capture.mockResolvedValueOnce(shots("base", [], false));
       await expect(recordEvidenceCase(input, ctx.deps)).rejects.toThrow("no video was recorded (base)");

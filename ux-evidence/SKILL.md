@@ -29,7 +29,7 @@ On web, `server/` changes do not need evidence, but they do make existing eviden
 ## Visual or functional
 
 - `visual`: same screen, same states, same actions and outcomes; only layout, styling, icons or copy changed. Produces before/after/compare PNGs; the flow must take at least one screenshot.
-- `functional`: anything else. Produces `before.mp4` and `after.mp4`; screenshots are optional extras on web. iPhone functional flows must not contain `takeScreenshot` steps.
+- `functional`: anything else. Produces `before.mp4` and `after.mp4`; screenshots are optional extras on web. iPhone functional flows must not contain `takeScreenshot` steps. Web videos carry the sound the recorded tab plays (only that tab: not popups or other tabs); iPhone videos are still silent.
 
 When unsure, `functional`.
 
