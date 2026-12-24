@@ -20,7 +20,7 @@ export interface VideoSize { width: number; height: number }
 // video takes the first frame's size or shape.
 function videoFilter(size: VideoSize | undefined, trim: VideoTrim | undefined): string {
   return [
-    ...(size === undefined ? [] : [`scale=${size.width}:${size.height}`, "setsar=1"]),
+    ...(size === undefined ? [] : [`scale=${size.width}:${size.height}`, "setsar=1", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]),
     "fps=30",
     ...(trim === undefined ? [] : [`trim=start=${trim.startSeconds}:duration=${trim.durationSeconds}`, "setpts=PTS-STARTPTS"]),
   ].join(",");

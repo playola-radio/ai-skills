@@ -37,12 +37,14 @@ describe("encodeVideo", () => {
       ["-vf", "fps=30,trim=start=0.25:duration=2,setpts=PTS-STARTPTS"]));
   });
 
-  it("scales every frame to the given size before filling the frame rate", async () => {
+  it("scales every frame to the given size and pads to even dimensions before filling the frame rate", async () => {
     const exec = vi.fn<Exec>(async () => ok);
     await encodeVideo({
       sourcePath: "/t/raw.webm", destinationPath: "/o/after.mp4", exec, stat: smallStat, size: { width: 1440, height: 900 },
     });
-    expect(exec.mock.calls[0]![1]).toEqual(expect.arrayContaining(["-vf", "scale=1440:900,setsar=1,fps=30"]));
+    expect(exec.mock.calls[0]![1]).toEqual(
+      expect.arrayContaining(["-vf", "scale=1440:900,setsar=1,pad=ceil(iw/2)*2:ceil(ih/2)*2,fps=30"]),
+    );
   });
 
   it("names the step and stderr tail when ffmpeg fails", async () => {
@@ -89,6 +91,16 @@ describe("encodeVideo", () => {
       const destination = join(directory, "silent.mp4");
       await encodeVideo({ sourcePath: source, destinationPath: destination, exec: realExec, stat: realStat });
       expect(await streams(destination)).toEqual(["h264,320,200,1:1"]);
+    });
+
+    it("encodes an odd-dimension viewport by padding to even dimensions", async () => {
+      const source = join(directory, "odd.webm");
+      await ffmpeg(["-f", "lavfi", "-i", "color=purple:size=393x852:duration=0.5:rate=10", "-c:v", "libvpx-vp9", source]);
+      const destination = join(directory, "odd.mp4");
+      await encodeVideo({
+        sourcePath: source, destinationPath: destination, exec: realExec, stat: realStat, size: { width: 393, height: 852 },
+      });
+      expect(await streams(destination)).toEqual(["h264,394,852,1:1"]);
     });
   });
 });
