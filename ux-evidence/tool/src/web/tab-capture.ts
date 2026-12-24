@@ -1,4 +1,5 @@
 import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Browser, LaunchOptions, Page } from "playwright";
 import type { VideoSize } from "../core/media.ts";
 
@@ -34,9 +35,10 @@ export interface StartTabCaptureInput {
 // getDisplayMedia exists only on a secure page, so the recorder gets a made-up https page served by a route.
 const RECORDER_URL = "https://tab-capture.invalid/";
 const START_TIMEOUT_MS = 10_000;
+const RECORDER_SCRIPT = join(import.meta.dirname, "tab-recorder.js");
 
 interface RecorderWindow {
-  uxEvidenceChunk(base64: string): Promise<void>;
+  uxEvidenceStart(options: VideoSize & { timeoutMs: number }): Promise<void>;
   uxEvidenceStop(): Promise<void>;
 }
 
@@ -50,7 +52,8 @@ export async function startTabCapture(input: StartTabCaptureInput): Promise<TabC
     await recorder.goto(RECORDER_URL);
     const chunks: Buffer[] = [];
     await recorder.exposeFunction("uxEvidenceChunk", (base64: string) => { chunks.push(Buffer.from(base64, "base64")); });
-    await recorder.evaluate(startRecording, { ...size, timeoutMs: START_TIMEOUT_MS });
+    await recorder.addScriptTag({ path: RECORDER_SCRIPT });
+    await recorder.evaluate((options) => (window as unknown as RecorderWindow).uxEvidenceStart(options), { ...size, timeoutMs: START_TIMEOUT_MS });
     return {
       async stop() {
         try {
@@ -67,59 +70,4 @@ export async function startTabCapture(input: StartTabCaptureInput): Promise<TabC
     await recorderContext.close();
     throw error;
   }
-}
-
-// Runs inside the recorder page. Chunks are sent one at a time, in order, and stop waits for the last one.
-// Voice-call processing (echo cancellation, noise suppression, gain control, mono) is off so music and volume
-// changes are recorded as played.
-async function startRecording({ width, height, timeoutMs }: VideoSize & { timeoutMs: number }): Promise<void> {
-  const recorderWindow = window as unknown as RecorderWindow;
-  let failure = "";
-  async function begin(): Promise<void> {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 30, width, height },
-      audio: {
-        suppressLocalAudioPlayback: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2,
-      },
-      selfBrowserSurface: "exclude",
-    } as DisplayMediaStreamOptions);
-    if (stream.getAudioTracks().length === 0) throw new Error("tab capture has no sound track");
-
-    const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp9,opus", videoBitsPerSecond: 4_000_000 });
-    let sent = Promise.resolve();
-    recorder.ondataavailable = (event) => {
-      if (event.data.size === 0) return;
-      const data = event.data;
-      sent = sent.then(async () => {
-        const bytes = new Uint8Array(await data.arrayBuffer()) as Uint8Array & { toBase64(): string };
-        await recorderWindow.uxEvidenceChunk(bytes.toBase64());
-      });
-    };
-    recorderWindow.uxEvidenceStop = () => new Promise<void>((resolve, reject) => {
-      const failed = () => new Error(`tab capture ended before the flow finished${failure && `: ${failure}`}`);
-      if (recorder.state === "inactive") {
-        reject(failed());
-        return;
-      }
-      recorder.onstop = () => {
-        for (const track of stream.getTracks()) track.stop();
-        sent.then(() => (failure ? reject(failed()) : resolve()), reject);
-      };
-      recorder.stop();
-    });
-    await new Promise((resolve, reject) => {
-      recorder.onerror = (event) => {
-        failure = String((event as ErrorEvent).error ?? "recorder error");
-        reject(new Error(`tab capture failed: ${failure}`));
-      };
-      recorder.onstart = resolve;
-      recorder.start(500);
-    });
-  }
-
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`tab capture did not start within ${timeoutMs} ms`)), timeoutMs);
-  });
-  await Promise.race([begin(), timeout]).finally(() => clearTimeout(timer));
 }

@@ -14,6 +14,7 @@ function fakeBrowser(recorderEvaluate: () => Promise<unknown>) {
     route: async () => {},
     goto: async () => {},
     exposeFunction: async () => {},
+    addScriptTag: async () => {},
     evaluate: recorderEvaluate,
   };
   const browser = {
