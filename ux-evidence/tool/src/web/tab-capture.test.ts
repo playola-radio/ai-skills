@@ -30,8 +30,8 @@ function fakeBrowser(recorderEvaluate: () => Promise<unknown>) {
 
 describe("startTabCapture", () => {
   it("closes the recorder when the capture cannot start", async () => {
-    const { events, input } = fakeBrowser(async () => { throw new Error("tab capture did not start within 10000 ms"); });
-    await expect(startTabCapture(input)).rejects.toThrow("tab capture did not start within 10000 ms");
+    const { events, input } = fakeBrowser(async () => { throw new Error("tab capture did not start within 10 s"); });
+    await expect(startTabCapture(input)).rejects.toThrow("tab capture did not start within 10 s");
     expect(events).toEqual(["recorder:close"]);
   });
 

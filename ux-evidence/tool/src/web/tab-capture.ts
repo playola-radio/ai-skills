@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Browser, LaunchOptions, Page } from "playwright";
+import { within } from "../core/effects.ts";
 import type { VideoSize } from "../core/media.ts";
 
 // Chromium's own tab capture records exactly what one tab shows and plays, so picture and sound stay in sync,
@@ -35,10 +36,11 @@ export interface StartTabCaptureInput {
 // getDisplayMedia exists only on a secure page, so the recorder gets a made-up https page served by a route.
 const RECORDER_URL = "https://tab-capture.invalid/";
 const START_TIMEOUT_MS = 10_000;
+const STOP_TIMEOUT_MS = 30_000;
 const RECORDER_SCRIPT = join(import.meta.dirname, "tab-recorder.js");
 
 interface RecorderWindow {
-  uxEvidenceStart(options: VideoSize & { timeoutMs: number }): Promise<void>;
+  uxEvidenceStart(size: VideoSize): Promise<void>;
   uxEvidenceStop(): Promise<void>;
 }
 
@@ -53,11 +55,19 @@ export async function startTabCapture(input: StartTabCaptureInput): Promise<TabC
     const chunks: Buffer[] = [];
     await recorder.exposeFunction("uxEvidenceChunk", (base64: string) => { chunks.push(Buffer.from(base64, "base64")); });
     await recorder.addScriptTag({ path: RECORDER_SCRIPT });
-    await recorder.evaluate((options) => (window as unknown as RecorderWindow).uxEvidenceStart(options), { ...size, timeoutMs: START_TIMEOUT_MS });
+    await within(
+      recorder.evaluate((videoSize) => (window as unknown as RecorderWindow).uxEvidenceStart(videoSize), size),
+      START_TIMEOUT_MS,
+      `tab capture did not start within ${START_TIMEOUT_MS / 1000} s`,
+    );
     return {
       async stop() {
         try {
-          await recorder.evaluate(() => (window as unknown as RecorderWindow).uxEvidenceStop());
+          await within(
+            recorder.evaluate(() => (window as unknown as RecorderWindow).uxEvidenceStop()),
+            STOP_TIMEOUT_MS,
+            `tab capture did not finish within ${STOP_TIMEOUT_MS / 1000} s`,
+          );
         } finally {
           await recorderContext.close();
         }

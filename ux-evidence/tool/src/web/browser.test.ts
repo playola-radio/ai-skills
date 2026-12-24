@@ -34,7 +34,7 @@ function setup(options: FakeOptions = {}) {
   const launch: BrowserDependencies = {
     launchBrowser: async (opts) => { launchOptions.push(opts); return browser; },
     startTabCapture: async (captureInput) => {
-      if (options.captureFails) throw new Error("tab capture did not start within 10000 ms");
+      if (options.captureFails) throw new Error("tab capture did not start within 10 s");
       events.push("capture:start");
       captureInputs.push(captureInput);
       return { stop: async () => { events.push("capture:stop"); } };
@@ -81,7 +81,8 @@ describe("captureRevision", () => {
     const [first, second] = captureInputs.map((captureInput) => captureInput.titleToken);
     expect(first).not.toBe(second);
     expect(launchOptions[0]).toMatchObject({ channel: "chromium", ignoreDefaultArgs: ["--mute-audio"] });
-    expect(launchOptions[0]!.args).toContain(`--auto-select-tab-capture-source-by-title=${first}`);
+    expect(launchOptions[0]!.args).toEqual(expect.arrayContaining([
+      `--auto-select-tab-capture-source-by-title=${first}`, "--disable-audio-output"]));
   });
 
   it("takes viewport, locale and timezone from the repository settings", async () => {
@@ -143,7 +144,7 @@ describe("captureRevision", () => {
 
   it("closes the browser when the tab capture cannot start", async () => {
     const { events, launch, input } = setup({ captureFails: true });
-    await expect(captureRevision(input, launch)).rejects.toThrow("tab capture did not start within 10000 ms");
+    await expect(captureRevision(input, launch)).rejects.toThrow("tab capture did not start within 10 s");
     expect(events).not.toContain("flow:demo");
     expect(events.at(-1)).toBe("browser:close");
   });

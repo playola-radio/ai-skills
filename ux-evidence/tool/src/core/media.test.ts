@@ -14,7 +14,7 @@ describe("encodeVideo", () => {
     await encodeVideo({ sourcePath: "/t/in.webm", destinationPath: "/o/after.mp4", exec, stat: smallStat });
     const args = exec.mock.calls[0]![1];
     expect(args).toEqual(expect.arrayContaining(["-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "/o/after.mp4"]));
+      "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "/o/after.mp4", "-vf", "fps=30"]));
     expect(args).not.toContain("-an");
   });
 
@@ -25,12 +25,6 @@ describe("encodeVideo", () => {
     await expect(encodeOfSize(10_485_760)).resolves.toBeUndefined();
     await expect(encodeOfSize(10_485_761))
       .rejects.toThrow("encoded video is 10485761 bytes, over GitHub's 10485760-byte limit; shorten the flow");
-  });
-
-  it("fills an untrimmed recording to a constant frame rate", async () => {
-    const exec = vi.fn<Exec>(async () => ok);
-    await encodeVideo({ sourcePath: "/t/in.webm", destinationPath: "/o/after.mp4", exec, stat: smallStat });
-    expect(exec.mock.calls[0]![1]).toEqual(expect.arrayContaining(["-vf", "fps=30"]));
   });
 
   it("trims to the measured window at a constant frame rate so a still opening screen is kept", async () => {

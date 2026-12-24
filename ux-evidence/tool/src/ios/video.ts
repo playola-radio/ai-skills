@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Exec, ExecResult, OwnedProcesses, StartedProcess } from "../core/effects.ts";
+import { within, type Exec, type ExecResult, type OwnedProcesses, type StartedProcess } from "../core/effects.ts";
 import type { VideoTrim } from "../core/media.ts";
 
 // Called by the generated Maestro scripts around flow.yaml: begin after setup, end after the last step.
@@ -27,18 +27,6 @@ const TAIL_SECONDS = 1;
 
 function tail(text: string, lineCount: number): string {
   return text.trimEnd().split("\n").slice(-lineCount).join("\n");
-}
-
-async function within<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(message)), timeoutMs); }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 // The raw video starts when the recorder is ready; the published part runs from begin to end. Maestro marks the
