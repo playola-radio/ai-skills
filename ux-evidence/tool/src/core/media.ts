@@ -12,12 +12,18 @@ function assertSucceeded(result: ExecResult, description: string): void {
 }
 
 export interface VideoTrim { startSeconds: number; durationSeconds: number }
+export interface VideoSize { width: number; height: number }
 
-// The simulator writes a frame only when the screen changes, so a trimmed window is first filled to a constant
-// frame rate; trimming the raw frames alone would drop a still opening screen.
-function trimFilter(trim: VideoTrim | undefined): string[] {
-  if (trim === undefined) return [];
-  return ["-vf", `fps=30,trim=start=${trim.startSeconds}:duration=${trim.durationSeconds},setpts=PTS-STARTPTS`];
+// Recorders write a frame only when the screen changes, so every recording is filled to a constant frame rate
+// before trimming; trimming the raw frames alone would drop a still opening screen. A recording whose frames
+// change size (a browser tab's first frame can be smaller) is scaled first, or the whole video takes the first
+// frame's size.
+function videoFilter(size: VideoSize | undefined, trim: VideoTrim | undefined): string {
+  return [
+    ...(size === undefined ? [] : [`scale=${size.width}:${size.height}`]),
+    "fps=30",
+    ...(trim === undefined ? [] : [`trim=start=${trim.startSeconds}:duration=${trim.durationSeconds}`, "setpts=PTS-STARTPTS"]),
+  ].join(",");
 }
 
 export async function encodeVideo(input: {
@@ -26,16 +32,18 @@ export async function encodeVideo(input: {
   exec: Exec;
   stat: PathStat;
   trim?: VideoTrim;
+  size?: VideoSize;
 }): Promise<void> {
-  const { sourcePath, destinationPath, exec, stat, trim } = input;
+  const { sourcePath, destinationPath, exec, stat, trim, size } = input;
   const result = await exec("ffmpeg", [
-    "-y", "-i", sourcePath, "-an", ...trimFilter(trim), "-c:v", "libx264", "-preset", "slow", "-crf", "28",
-    "-pix_fmt", "yuv420p", "-movflags", "+faststart", destinationPath,
+    "-y", "-i", sourcePath, "-map", "0:v:0", "-map", "0:a?", "-vf", videoFilter(size, trim),
+    "-c:v", "libx264", "-preset", "slow", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+    "-movflags", "+faststart", destinationPath,
   ], {});
   assertSucceeded(result, `ffmpeg failed encoding ${destinationPath}`);
-  const { size } = await stat(destinationPath);
-  if (size > MAX_ATTACHMENT_BYTES) {
-    throw new Error(`encoded video is ${size} bytes, over GitHub's ${MAX_ATTACHMENT_BYTES}-byte limit; shorten the flow`);
+  const { size: bytes } = await stat(destinationPath);
+  if (bytes > MAX_ATTACHMENT_BYTES) {
+    throw new Error(`encoded video is ${bytes} bytes, over GitHub's ${MAX_ATTACHMENT_BYTES}-byte limit; shorten the flow`);
   }
 }
 

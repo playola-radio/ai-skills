@@ -159,6 +159,7 @@ export async function recordEvidenceCase(
           exec,
           stat,
           ...(capture.videoTrim === undefined ? {} : { trim: capture.videoTrim }),
+          ...(capture.videoSize === undefined ? {} : { size: capture.videoSize }),
         });
         await dependencies.removeFile(capture.videoPath);
         await addArtifact("video", fileName, { revision });

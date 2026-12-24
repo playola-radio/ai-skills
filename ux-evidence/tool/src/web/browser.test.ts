@@ -1,36 +1,45 @@
-import type { Browser, BrowserContextOptions } from "playwright";
+import type { Browser, BrowserContextOptions, LaunchOptions } from "playwright";
 import { describe, expect, it } from "vitest";
 import { WEB_CONFIG } from "../core/test-fixtures.ts";
-import { captureRevision, type CaptureRevisionInput } from "./browser.ts";
+import { captureRevision, type BrowserDependencies, type CaptureRevisionInput } from "./browser.ts";
 import type { EvidenceFlow } from "./flow-api.ts";
 
-interface FakeOptions { loginFails?: boolean; noVideo?: boolean }
+interface FakeOptions { loginFails?: boolean; captureFails?: boolean }
 
 function setup(options: FakeOptions = {}) {
   const events: string[] = [];
   const contextOptions: BrowserContextOptions[] = [];
-  const page = (recording: boolean) => ({
+  const page = () => ({
     goto: async (url: string) => { events.push(`goto:${new URL(url).pathname}`); },
     waitForURL: async (predicate: (url: URL) => boolean) => {
       if (options.loginFails || !predicate(new URL("http://c/stations"))) throw new Error("timeout");
       events.push("wait:/stations");
     },
     screenshot: async ({ path }: { path: string }) => { events.push(`screenshot:${path}`); },
-    video: () => (recording && !options.noVideo ? { path: async () => "/out/raw.webm" } : null),
   });
   const browser = {
     newContext: async (opts: BrowserContextOptions = {}) => {
       events.push("context:create");
       contextOptions.push(opts);
       return {
-        newPage: async () => page(Boolean(opts.recordVideo)),
+        newPage: async () => page(),
         storageState: async () => { events.push("state:save"); return { cookies: [], origins: [] }; },
         close: async () => { events.push("context:close"); },
       };
     },
     close: async () => { events.push("browser:close"); },
   } as unknown as Browser;
-  const launch = async () => browser;
+  const launchOptions: LaunchOptions[] = [];
+  const captureInputs: Parameters<BrowserDependencies["startTabCapture"]>[0][] = [];
+  const launch: BrowserDependencies = {
+    launchBrowser: async (opts) => { launchOptions.push(opts); return browser; },
+    startTabCapture: async (captureInput) => {
+      if (options.captureFails) throw new Error("tab capture did not start within 10000 ms");
+      events.push("capture:start");
+      captureInputs.push(captureInput);
+      return { stop: async () => { events.push("capture:stop"); } };
+    },
+  };
   const flow: EvidenceFlow = {
     setup: async () => { events.push("flow:setup"); },
     demo: async () => { events.push("flow:demo"); },
@@ -39,7 +48,7 @@ function setup(options: FakeOptions = {}) {
     revision: "base", classification: "functional", clientUrl: "http://localhost:5173",
     startPath: "/stations", flow, outputDirectory: "/out", settings: WEB_CONFIG.web,
   };
-  return { events, contextOptions, launch, input };
+  return { events, contextOptions, launchOptions, captureInputs, launch, input };
 }
 
 const shotFlow = (...names: string[]): EvidenceFlow => ({
@@ -51,30 +60,44 @@ describe("captureRevision", () => {
     const { events, launch, input } = setup();
     await captureRevision(input, launch);
     expect(events).toEqual(["context:create", "goto:/dev-user", "wait:/stations", "flow:setup", "state:save",
-      "context:close", "context:create", "goto:/stations", "flow:demo", "context:close", "browser:close"]);
+      "context:close", "context:create", "capture:start", "goto:/stations", "flow:demo", "capture:stop", "context:close",
+      "browser:close"]);
   });
 
-  it("records functional cases at exactly 1440x900 with fixed locale and timezone", async () => {
-    const { contextOptions, launch, input } = setup();
+  it("records functional cases from the tab at exactly 1440x900 with fixed locale and timezone", async () => {
+    const { contextOptions, captureInputs, launch, input } = setup();
     const capture = await captureRevision(input, launch);
-    expect(contextOptions[1]).toMatchObject({ viewport: { width: 1440, height: 900 }, locale: "en-US",
-      timezoneId: "America/Chicago", recordVideo: { dir: "/out", size: { width: 1440, height: 900 } } });
+    expect(contextOptions[1]).toMatchObject({ viewport: { width: 1440, height: 900 }, locale: "en-US", timezoneId: "America/Chicago" });
     expect(contextOptions[0]).toMatchObject({ viewport: { width: 1440, height: 900 }, locale: "en-US", timezoneId: "America/Chicago" });
-    expect(contextOptions[0].recordVideo).toBeUndefined();
-    expect(capture.videoPath).toBe("/out/raw.webm");
+    expect(contextOptions.map((options) => options.recordVideo)).toEqual([undefined, undefined]);
+    expect(captureInputs[0]).toMatchObject({ size: { width: 1440, height: 900 }, outputPath: "/out/raw-base.webm" });
+    expect(capture).toMatchObject({ videoPath: "/out/raw-base.webm", videoSize: { width: 1440, height: 900 } });
+  });
+
+  it("launches full Chromium with sound, selecting the recorded tab by a token unique to the run", async () => {
+    const { launchOptions, captureInputs, launch, input } = setup();
+    await captureRevision(input, launch);
+    await captureRevision(input, launch);
+    const [first, second] = captureInputs.map((captureInput) => captureInput.titleToken);
+    expect(first).not.toBe(second);
+    expect(launchOptions[0]).toMatchObject({ channel: "chromium", ignoreDefaultArgs: ["--mute-audio"] });
+    expect(launchOptions[0]!.args).toContain(`--auto-select-tab-capture-source-by-title=${first}`);
   });
 
   it("takes viewport, locale and timezone from the repository settings", async () => {
-    const { contextOptions, launch, input } = setup();
+    const { contextOptions, captureInputs, launch, input } = setup();
     const settings = { viewport: { width: 390, height: 844 }, locale: "fr-FR", timezoneId: "Europe/Paris" };
-    await captureRevision({ ...input, settings }, launch);
-    expect(contextOptions[1]).toMatchObject({ ...settings, recordVideo: { dir: "/out", size: settings.viewport } });
+    const capture = await captureRevision({ ...input, settings }, launch);
+    expect(contextOptions[1]).toMatchObject(settings);
+    expect(captureInputs[0]!.size).toEqual(settings.viewport);
+    expect(capture.videoSize).toEqual(settings.viewport);
   });
 
   it("does not record video for visual cases", async () => {
-    const { contextOptions, launch, input } = setup();
+    const { events, launchOptions, launch, input } = setup();
     const capture = await captureRevision({ ...input, classification: "visual", flow: shotFlow("stations-list") }, launch);
-    expect(contextOptions[1].recordVideo).toBeUndefined();
+    expect(launchOptions).toEqual([{}]);
+    expect(events).not.toContain("capture:start");
     expect(capture.videoPath).toBeUndefined();
   });
 
@@ -118,8 +141,10 @@ describe("captureRevision", () => {
     expect(events.at(-1)).toBe("browser:close");
   });
 
-  it("fails a functional capture that recorded no video", async () => {
-    const { launch, input } = setup({ noVideo: true });
-    await expect(captureRevision({ ...input, revision: "head" }, launch)).rejects.toThrow("no video was recorded (head)");
+  it("closes the browser when the tab capture cannot start", async () => {
+    const { events, launch, input } = setup({ captureFails: true });
+    await expect(captureRevision(input, launch)).rejects.toThrow("tab capture did not start within 10000 ms");
+    expect(events).not.toContain("flow:demo");
+    expect(events.at(-1)).toBe("browser:close");
   });
 });
