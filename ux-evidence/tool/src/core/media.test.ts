@@ -48,7 +48,7 @@ describe("encodeVideo", () => {
     await encodeVideo({
       sourcePath: "/t/raw.webm", destinationPath: "/o/after.mp4", exec, stat: smallStat, size: { width: 1440, height: 900 },
     });
-    expect(exec.mock.calls[0]![1]).toEqual(expect.arrayContaining(["-vf", "scale=1440:900,fps=30"]));
+    expect(exec.mock.calls[0]![1]).toEqual(expect.arrayContaining(["-vf", "scale=1440:900,setsar=1,fps=30"]));
   });
 
   it("names the step and stderr tail when ffmpeg fails", async () => {
@@ -68,7 +68,7 @@ describe("encodeVideo", () => {
     }
 
     async function streams(path: string): Promise<string[]> {
-      const result = await realExec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0", path]);
+      const result = await realExec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height,sample_aspect_ratio", "-of", "csv=p=0", path]);
       return result.stdout.trim().split("\n");
     }
 
@@ -86,7 +86,7 @@ describe("encodeVideo", () => {
       await ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", source]);
       const destination = join(directory, "mixed.mp4");
       await encodeVideo({ sourcePath: source, destinationPath: destination, exec: realExec, stat: realStat, size: { width: 320, height: 200 } });
-      expect(await streams(destination)).toEqual(["h264,320,200", "aac"]);
+      expect(await streams(destination)).toEqual(["h264,320,200,1:1", "aac"]);
     });
 
     it("encodes a recording with no sound as video only", async () => {
@@ -94,7 +94,7 @@ describe("encodeVideo", () => {
       await ffmpeg(["-f", "lavfi", "-i", "color=green:size=320x200:duration=0.5:rate=10", source]);
       const destination = join(directory, "silent.mp4");
       await encodeVideo({ sourcePath: source, destinationPath: destination, exec: realExec, stat: realStat });
-      expect(await streams(destination)).toEqual(["h264,320,200"]);
+      expect(await streams(destination)).toEqual(["h264,320,200,1:1"]);
     });
   });
 });

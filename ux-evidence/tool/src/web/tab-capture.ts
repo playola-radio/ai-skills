@@ -40,10 +40,7 @@ interface RecorderWindow {
   uxEvidenceStop(): Promise<void>;
 }
 
-export async function startTabCapture(
-  input: StartTabCaptureInput,
-  write: (path: string, data: Buffer) => Promise<void> = writeFile,
-): Promise<TabCapture> {
+export async function startTabCapture(input: StartTabCaptureInput): Promise<TabCapture> {
   const { browser, targetPage, titleToken, size, outputPath } = input;
   await targetPage.evaluate((title) => { document.title = title; }, titleToken);
   const recorderContext = await browser.newContext();
@@ -52,7 +49,7 @@ export async function startTabCapture(
     await recorder.route(RECORDER_URL, (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title></title>" }));
     await recorder.goto(RECORDER_URL);
     const chunks: Buffer[] = [];
-    await recorder.exposeBinding("uxEvidenceChunk", (_source, base64: string) => { chunks.push(Buffer.from(base64, "base64")); });
+    await recorder.exposeFunction("uxEvidenceChunk", (base64: string) => { chunks.push(Buffer.from(base64, "base64")); });
     await recorder.evaluate(startRecording, { ...size, timeoutMs: START_TIMEOUT_MS });
     return {
       async stop() {
@@ -63,7 +60,7 @@ export async function startTabCapture(
         }
         const data = Buffer.concat(chunks);
         if (data.length === 0) throw new Error("tab capture recorded nothing");
-        await write(outputPath, data);
+        await writeFile(outputPath, data);
       },
     };
   } catch (error) {
@@ -73,45 +70,56 @@ export async function startTabCapture(
 }
 
 // Runs inside the recorder page. Chunks are sent one at a time, in order, and stop waits for the last one.
+// Voice-call processing (echo cancellation, noise suppression, gain control, mono) is off so music and volume
+// changes are recorded as played.
 async function startRecording({ width, height, timeoutMs }: VideoSize & { timeoutMs: number }): Promise<void> {
   const recorderWindow = window as unknown as RecorderWindow;
+  let failure = "";
+  async function begin(): Promise<void> {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 30, width, height },
+      audio: {
+        suppressLocalAudioPlayback: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2,
+      },
+      selfBrowserSurface: "exclude",
+    } as DisplayMediaStreamOptions);
+    if (stream.getAudioTracks().length === 0) throw new Error("tab capture has no sound track");
+
+    const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp9,opus", videoBitsPerSecond: 4_000_000 });
+    let sent = Promise.resolve();
+    recorder.ondataavailable = (event) => {
+      if (event.data.size === 0) return;
+      const data = event.data;
+      sent = sent.then(async () => {
+        const bytes = new Uint8Array(await data.arrayBuffer()) as Uint8Array & { toBase64(): string };
+        await recorderWindow.uxEvidenceChunk(bytes.toBase64());
+      });
+    };
+    recorderWindow.uxEvidenceStop = () => new Promise<void>((resolve, reject) => {
+      const failed = () => new Error(`tab capture ended before the flow finished${failure && `: ${failure}`}`);
+      if (recorder.state === "inactive") {
+        reject(failed());
+        return;
+      }
+      recorder.onstop = () => {
+        for (const track of stream.getTracks()) track.stop();
+        sent.then(() => (failure ? reject(failed()) : resolve()), reject);
+      };
+      recorder.stop();
+    });
+    await new Promise((resolve, reject) => {
+      recorder.onerror = (event) => {
+        failure = String((event as ErrorEvent).error ?? "recorder error");
+        reject(new Error(`tab capture failed: ${failure}`));
+      };
+      recorder.onstart = resolve;
+      recorder.start(500);
+    });
+  }
+
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new Error(`tab capture did not start within ${timeoutMs} ms`)), timeoutMs);
   });
-  const stream = await Promise.race([
-    navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 30, width, height },
-      audio: { suppressLocalAudioPlayback: true },
-      selfBrowserSurface: "exclude",
-    } as DisplayMediaStreamOptions),
-    timeout,
-  ]).finally(() => clearTimeout(timer));
-  if (stream.getAudioTracks().length === 0) throw new Error("tab capture has no sound track");
-
-  const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp9,opus", videoBitsPerSecond: 4_000_000 });
-  let sent = Promise.resolve();
-  recorder.ondataavailable = (event) => {
-    if (event.data.size === 0) return;
-    const data = event.data;
-    sent = sent.then(async () => {
-      const bytes = new Uint8Array(await data.arrayBuffer()) as Uint8Array & { toBase64(): string };
-      await recorderWindow.uxEvidenceChunk(bytes.toBase64());
-    });
-  };
-  recorderWindow.uxEvidenceStop = () => new Promise<void>((resolve, reject) => {
-    if (recorder.state === "inactive") {
-      reject(new Error("tab capture ended before the flow finished"));
-      return;
-    }
-    recorder.onstop = () => {
-      for (const track of stream.getTracks()) track.stop();
-      sent.then(resolve, reject);
-    };
-    recorder.stop();
-  });
-  await new Promise((resolve) => {
-    recorder.onstart = resolve;
-    recorder.start(500);
-  });
+  await Promise.race([begin(), timeout]).finally(() => clearTimeout(timer));
 }

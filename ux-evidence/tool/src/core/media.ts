@@ -16,11 +16,11 @@ export interface VideoSize { width: number; height: number }
 
 // Recorders write a frame only when the screen changes, so every recording is filled to a constant frame rate
 // before trimming; trimming the raw frames alone would drop a still opening screen. A recording whose frames
-// change size (a browser tab's first frame can be smaller) is scaled first, or the whole video takes the first
-// frame's size.
+// change size (a browser tab's first frame can be smaller) is scaled first with square pixels, or the whole
+// video takes the first frame's size or shape.
 function videoFilter(size: VideoSize | undefined, trim: VideoTrim | undefined): string {
   return [
-    ...(size === undefined ? [] : [`scale=${size.width}:${size.height}`]),
+    ...(size === undefined ? [] : [`scale=${size.width}:${size.height}`, "setsar=1"]),
     "fps=30",
     ...(trim === undefined ? [] : [`trim=start=${trim.startSeconds}:duration=${trim.durationSeconds}`, "setpts=PTS-STARTPTS"]),
   ].join(",");

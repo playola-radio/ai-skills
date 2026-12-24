@@ -13,7 +13,7 @@ function fakeBrowser(recorderEvaluate: () => Promise<unknown>) {
   const recorderPage = {
     route: async () => {},
     goto: async () => {},
-    exposeBinding: async () => {},
+    exposeFunction: async () => {},
     evaluate: recorderEvaluate,
   };
   const browser = {
@@ -35,12 +35,10 @@ describe("startTabCapture", () => {
   });
 
   it("fails instead of writing an empty recording", async () => {
-    const written: string[] = [];
     const { events, input } = fakeBrowser(async () => {});
-    const capture = await startTabCapture(input, async (path) => { written.push(path); });
+    const capture = await startTabCapture(input);
     await expect(capture.stop()).rejects.toThrow("tab capture recorded nothing");
     expect(events).toEqual(["recorder:close"]);
-    expect(written).toEqual([]);
   });
 });
 
@@ -93,8 +91,8 @@ describe("tab capture in real Chromium", () => {
 
     const videoPath = join(directory, "after.mp4");
     await encodeVideo({ sourcePath: rawPath, destinationPath: videoPath, exec: realExec, stat: realStat, size });
-    const streams = await realExec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0", videoPath]);
-    expect(streams.stdout.trim().split("\n")).toEqual(["h264,640,360", "aac"]);
+    const streams = await realExec("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,width,height,sample_aspect_ratio,channels", "-of", "csv=p=0", videoPath]);
+    expect(streams.stdout.trim().split("\n")).toEqual(["h264,640,360,1:1", "aac,2"]);
 
     const flashes = onsets((await realExec("ffmpeg", ["-i", videoPath, "-vf", "blackdetect=d=0.05:pix_th=0.5", "-an", "-f", "null", "-"])).stderr, "black_end");
     const tones = onsets((await realExec("ffmpeg", ["-i", videoPath, "-af", "silencedetect=n=-40dB:d=0.1", "-vn", "-f", "null", "-"])).stderr, "silence_end");
