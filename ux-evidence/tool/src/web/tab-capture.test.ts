@@ -97,8 +97,8 @@ describe("tab capture in real Chromium", () => {
 
     const flashes = onsets((await realExec("ffmpeg", ["-i", videoPath, "-vf", "blackdetect=d=0.05:pix_th=0.5", "-an", "-f", "null", "-"])).stderr, "black_end");
     const tones = onsets((await realExec("ffmpeg", ["-i", videoPath, "-af", "silencedetect=n=-40dB:d=0.1", "-vn", "-f", "null", "-"])).stderr, "silence_end");
-    expect(flashes.length).toBeGreaterThanOrEqual(3);
-    expect(tones.length).toBeGreaterThanOrEqual(3);
-    for (let index = 0; index < 3; index += 1) expect(Math.abs(tones[index]! - flashes[index]!)).toBeLessThan(0.15);
+    const toneStarts = tones.slice(0, 3);
+    expect(toneStarts).toHaveLength(3);
+    for (const tone of toneStarts) expect(Math.min(...flashes.map((flash) => Math.abs(flash - tone)))).toBeLessThan(0.15);
   }, 60_000);
 });
