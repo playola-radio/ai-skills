@@ -35,7 +35,7 @@ function videoFilter(size: VideoSize | undefined, trim: VideoTrim | undefined): 
 
 // Cuts or delays the sound so it starts where the trimmed video does, then pads it to the video's length.
 function audioFilter(audio: AudioTrack, trim: VideoTrim): string {
-  const cut = (startSeconds: number) => `atrim=start=${startSeconds}:duration=${trim.durationSeconds},asetpts=PTS-STARTPTS`;
+  const cut = (startSeconds: number) => `atrim=start=${startSeconds.toFixed(3)}:duration=${trim.durationSeconds},asetpts=PTS-STARTPTS`;
   if (audio === "silence") return cut(0);
   const audioStart = trim.startSeconds - audio.offsetSeconds;
   if (audioStart >= 0) return `apad,${cut(audioStart)}`;

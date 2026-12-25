@@ -23,7 +23,7 @@ function build(options: { cached?: boolean; source?: string; version?: string; c
     remove: vi.fn(async () => { events.push("remove"); }),
   };
   const run = (arch = "arm64") => ensureAudioTapBinary(
-    { settings, homeDirectory: "/home/u", sourcePath: "/tool/audio-tap.swift", arch, pid: 7 }, { exec, files });
+    { settings, homeDirectory: "/home/u", arch }, { exec, files });
   return { events, exec, files, run };
 }
 
@@ -41,8 +41,8 @@ describe("ensureAudioTapBinary", () => {
     const { binaryPath } = await run();
     const [command, args, options] = exec.mock.calls[1]!;
     const temporary = args.at(-1)!;
-    expect([command, ...args.slice(0, -1)]).toEqual(["xcrun", "swiftc", "-O", "/tool/audio-tap.swift", "-o"]);
-    expect(temporary).toMatch(/\/\.audio-tap-[0-9a-f]{16}\.7\.[0-9a-f-]+\.tmp$/);
+    expect([command, ...args.slice(0, -1)]).toEqual(["xcrun", "swiftc", "-O", expect.stringMatching(/\/src\/ios\/audio-tap\.swift$/), "-o"]);
+    expect(temporary).toMatch(/\/\.audio-tap-[0-9a-f]{16}\.[0-9a-f-]+\.tmp$/);
     expect(options?.env?.DEVELOPER_DIR).toBe("/Applications/Xcode.app/Contents/Developer");
     expect(events).toEqual(["compile", "chmod 755", "rename"]);
     expect(files.rename).toHaveBeenCalledWith(temporary, binaryPath);
@@ -87,7 +87,7 @@ describe("checkAudioCapturePermission", () => {
 describe("findSimulatedAppPid", () => {
   const find = (lines: string[]) => {
     const exec = vi.fn<Exec>(async () => ({ ...ok, stdout: ["PID\tStatus\tLabel", ...lines, ""].join("\n") }));
-    return { exec, pid: findSimulatedAppPid({ udid: "UDID-1", bundleId: "fm.app", environment: { DEVELOPER_DIR: "/x" } }, exec) };
+    return { exec, pid: findSimulatedAppPid({ settings: { xcodePath: "/X.app" }, udid: "UDID-1", bundleId: "fm.app" }, exec) };
   };
 
   it("finds the one running process of the app", async () => {
@@ -97,7 +97,8 @@ describe("findSimulatedAppPid", () => {
       "4242\t0\tUIKitApplication:fm.app[b2][rb-legacy]",
     ]);
     await expect(pid).resolves.toBe(4242);
-    expect(exec).toHaveBeenCalledWith("xcrun", ["simctl", "spawn", "UDID-1", "launchctl", "list"], { env: { DEVELOPER_DIR: "/x" } });
+    expect(exec).toHaveBeenCalledWith("xcrun", ["simctl", "spawn", "UDID-1", "launchctl", "list"],
+      { env: expect.objectContaining({ DEVELOPER_DIR: "/X.app/Contents/Developer" }) });
   });
 
   it("fails when the app is not running", async () => {

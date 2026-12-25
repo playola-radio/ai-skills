@@ -176,7 +176,7 @@ export function createIOSAdapter(dependencies: IOSAdapterDependencies): Platform
                 frameSeconds: (path) => readFrameSeconds(path, processes.exec),
                 async startAudio() {
                   const pid = await dependencies.findSimulatedAppPid(
-                    { udid, bundleId: config.ios.bundleId, environment }, processes.exec);
+                    { settings: config.ios, udid, bundleId: config.ios.bundleId }, processes.exec);
                   return dependencies.startIOSAudioCapture(
                     { binaryPath: audioTapBinaryPath!, pid, outputPath: posix.join(revisionDirectory, "recording.caf") },
                     { start: processes.start },

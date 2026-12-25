@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,8 +27,8 @@ async function run(command: string, args: string[], env = process.env): Promise<
 async function buildFixture(directory: string, env: NodeJS.ProcessEnv): Promise<string> {
   const source = join(import.meta.dirname, "sync-fixture");
   const app = join(directory, "SyncFixture.app");
-  await run("mkdir", ["-p", app]);
-  await run("cp", [join(source, "Info.plist"), app]);
+  await mkdir(app);
+  await copyFile(join(source, "Info.plist"), join(app, "Info.plist"));
   await run("xcrun", ["--sdk", "iphonesimulator", "swiftc", "-parse-as-library", "-target", "arm64-apple-ios18.0-simulator",
     join(source, "SyncFixture.swift"), "-o", join(app, "SyncFixture")], env);
   await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=1000:duration=0.1", "-ac", "2", "-ar", "48000", join(app, "tone.wav")]);
@@ -71,7 +71,7 @@ describe.skipIf(xcodePath === undefined || runtime === undefined)("iPhone video 
         now: () => Number(process.hrtime.bigint() / 1_000n) / 1_000,
         startAudio: async () => startIOSAudioCapture({
           binaryPath,
-          pid: await findSimulatedAppPid({ udid: udid!, bundleId: BUNDLE_ID, environment: env }, realExec),
+          pid: await findSimulatedAppPid({ settings, udid: udid!, bundleId: BUNDLE_ID }, realExec),
           outputPath: join(directory, "recording.caf"),
         }, { start: processes.start }),
       });

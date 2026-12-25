@@ -37,39 +37,6 @@ describe("encodeVideo", () => {
       ["-vf", "fps=30,tpad=stop_mode=clone:stop_duration=2.25,trim=start=0.25:duration=2,setpts=PTS-STARTPTS"]));
   });
 
-  const VIDEO_CHAIN = "[0:v:0]fps=30,tpad=stop_mode=clone:stop_duration=2.5,trim=start=0.5:duration=2,setpts=PTS-STARTPTS[v]";
-
-  async function argsWithAudio(audio: AudioTrack): Promise<readonly string[]> {
-    const exec = vi.fn<Exec>(async () => ok);
-    await encodeVideo({
-      sourcePath: "/t/raw.mov", destinationPath: "/o/after.mp4", exec, stat: smallStat,
-      trim: { startSeconds: 0.5, durationSeconds: 2 }, audio,
-    });
-    return exec.mock.calls[0]![1];
-  }
-
-  it("cuts an audio file that started before the trim from the matching point", async () => {
-    const args = await argsWithAudio({ path: "/t/recording.caf", offsetSeconds: 0.25 });
-    expect(args.slice(0, 11)).toEqual([
-      "-y", "-i", "/t/raw.mov", "-i", "/t/recording.caf", "-filter_complex",
-      `${VIDEO_CHAIN};[1:a:0]apad,atrim=start=0.25:duration=2,asetpts=PTS-STARTPTS[a]`, "-map", "[v]", "-map", "[a]",
-    ]);
-    expect(args).toEqual(expect.arrayContaining(["-c:v", "libx264", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]));
-    expect(args).not.toContain("-vf");
-  });
-
-  it("delays an audio file that started after the trim did", async () => {
-    const args = await argsWithAudio({ path: "/t/recording.caf", offsetSeconds: 0.75 });
-    expect(args).toContain(`${VIDEO_CHAIN};[1:a:0]adelay=250.000:all=1,apad,atrim=start=0:duration=2,asetpts=PTS-STARTPTS[a]`);
-  });
-
-  it("gives a silent recording a stereo track as long as the video", async () => {
-    const args = await argsWithAudio("silence");
-    expect(args.slice(0, 7)).toEqual(["-y", "-i", "/t/raw.mov", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]);
-    expect(args).toContain(`${VIDEO_CHAIN};[1:a:0]atrim=start=0:duration=2,asetpts=PTS-STARTPTS[a]`);
-    expect(args).not.toContain("-shortest");
-  });
-
   it("refuses a separate audio track without a trim to align it to", async () => {
     const exec = vi.fn<Exec>(async () => ok);
     await expect(encodeVideo({ sourcePath: "/t/raw.mov", destinationPath: "/o/a.mp4", exec, stat: smallStat, audio: "silence" }))

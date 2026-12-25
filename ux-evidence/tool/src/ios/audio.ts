@@ -1,10 +1,9 @@
 // Records the sound of one simulated app with the audio-tap helper (audio-tap.swift), built on demand.
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { IOSSettings } from "../core/config.ts";
 import { within, type Exec, type ExecResult, type OwnedProcesses } from "../core/effects.ts";
-import { developerEnvironment } from "./simulator.ts";
+import { developerEnvironment, simctl } from "./simulator.ts";
 
 export interface RecordedAudio {
   path: string;
@@ -48,11 +47,11 @@ function helperError(command: string, result: ExecResult): Error {
 }
 
 export async function ensureAudioTapBinary(
-  input: { settings: Pick<IOSSettings, "xcodePath">; homeDirectory: string; sourcePath?: string; arch?: string; pid?: number },
+  input: { settings: Pick<IOSSettings, "xcodePath">; homeDirectory: string; arch?: string },
   dependencies: { exec: Exec; files: AudioBuildFiles },
 ): Promise<{ binaryPath: string; swiftVersion: string }> {
   const { exec, files } = dependencies;
-  const sourcePath = input.sourcePath ?? fileURLToPath(new URL("./audio-tap.swift", import.meta.url));
+  const sourcePath = join(import.meta.dirname, "audio-tap.swift");
   const env = developerEnvironment(input.settings);
   const version = await exec("xcrun", ["swiftc", "--version"], { env });
   if (version.exitCode !== 0) throw new Error(`swiftc is not runnable (exit ${version.exitCode}): ${tail(version.stderr, 5)}`);
@@ -68,7 +67,7 @@ export async function ensureAudioTapBinary(
   if (await files.isExecutable(binaryPath)) return built;
 
   await files.makeDirectory(directory);
-  const temporary = join(directory, `.audio-tap-${hash}.${input.pid ?? process.pid}.${randomUUID()}.tmp`);
+  const temporary = join(directory, `.audio-tap-${hash}.${randomUUID()}.tmp`);
   try {
     const compiled = await exec("xcrun", ["swiftc", "-O", sourcePath, "-o", temporary], { env });
     if (compiled.exitCode !== 0) {
@@ -89,15 +88,12 @@ export async function checkAudioCapturePermission(binaryPath: string, exec: Exec
 }
 
 export async function findSimulatedAppPid(
-  input: { udid: string; bundleId: string; environment: NodeJS.ProcessEnv },
+  input: { settings: Pick<IOSSettings, "xcodePath">; udid: string; bundleId: string },
   exec: Exec,
 ): Promise<number> {
-  const result = await exec("xcrun", ["simctl", "spawn", input.udid, "launchctl", "list"], { env: input.environment });
-  if (result.exitCode !== 0) {
-    throw new Error(`simctl spawn launchctl list failed (exit ${result.exitCode}): ${tail(result.stderr, 5)}`);
-  }
+  const listing = await simctl(input.settings, exec, ["spawn", input.udid, "launchctl", "list"]);
   // Lines are <pid> <status> <label>; a stopped job has "-" for its pid.
-  const pids = result.stdout.split("\n").flatMap((line) => {
+  const pids = listing.split("\n").flatMap((line) => {
     const [pid = "", , label = ""] = line.split(/\s+/);
     return /^\d+$/.test(pid) && label.startsWith(`UIKitApplication:${input.bundleId}[`) ? [Number(pid)] : [];
   });

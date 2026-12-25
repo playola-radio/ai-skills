@@ -72,7 +72,7 @@ func monotonicMilliseconds(hostTime: UInt64) -> Double {
   return Double(monotonicNow + delta) / 1_000_000
 }
 
-// Every property is touched only on the main queue, except the file, frames and firstSampleSeen, which only
+// Every property is touched only on the main queue, except the file and frames, which only
 // the writes queue touches until stop() has stopped the device and drained that queue.
 final class Recorder: @unchecked Sendable {
   let pid: pid_t
@@ -83,7 +83,6 @@ final class Recorder: @unchecked Sendable {
   var ioProc: AudioDeviceIOProcID?
   var file: AVAudioFile?
   var frames: AVAudioFramePosition = 0
-  var firstSampleSeen = false
   var appExited = false
 
   init(pid: pid_t, url: URL) {
@@ -149,11 +148,10 @@ final class Recorder: @unchecked Sendable {
     } catch {
       fail("cannot write \(url.path): \(error.localizedDescription)")
     }
-    frames += AVAudioFramePosition(buffer.frameLength)
-    if !firstSampleSeen {
-      firstSampleSeen = true
+    if frames == 0 {
       emit(["event": "first-sample", "atMs": monotonicMilliseconds(hostTime: hostTime)])
     }
+    frames += AVAudioFramePosition(buffer.frameLength)
   }
 
   func stop() -> Never {

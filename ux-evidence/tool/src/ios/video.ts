@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { within, type Exec, type ExecResult, type OwnedProcesses, type StartedProcess } from "../core/effects.ts";
 import type { AudioTrack, VideoTrim } from "../core/media.ts";
-import type { AudioRecorder, RecordedAudio } from "./audio.ts";
+import type { AudioRecorder } from "./audio.ts";
 
 // Called by the generated Maestro scripts around flow.yaml: begin after setup, end after the last step.
 export interface FlowMarks {
@@ -136,7 +136,7 @@ export async function recordIOSVideo(
   if (endAt === undefined) throw new Error("flow.yaml finished without reaching the end of the recorded part");
   const window = measuredWindow({ readyAt, beginAt, endAt });
   if (audioStop.status === "rejected") throw audioStop.reason;
-  const recorded: RecordedAudio | undefined = audioStop.value;
+  const recorded = audioStop.value;
   return {
     path: rawPath,
     trim: fitToScreenChanges(window, await dependencies.frameSeconds(rawPath)),
