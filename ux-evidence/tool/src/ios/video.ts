@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { within, type Exec, type ExecResult, type OwnedProcesses, type StartedProcess } from "../core/effects.ts";
-import type { VideoTrim } from "../core/media.ts";
+import type { AudioTrack, VideoTrim } from "../core/media.ts";
+import type { AudioRecorder, RecordedAudio } from "./audio.ts";
 
 // Called by the generated Maestro scripts around flow.yaml: begin after setup, end after the last step.
 export interface FlowMarks {
@@ -13,6 +14,7 @@ export interface FlowMarks {
 export interface VideoRecorderDependencies {
   start: OwnedProcesses["start"];
   frameSeconds(path: string): Promise<number[]>;
+  startAudio(): Promise<AudioRecorder>;
   now(): number;
   readyTimeoutMs?: number;
   finalizeTimeoutMs?: number;
@@ -65,11 +67,13 @@ export async function recordIOSVideo(
   input: { udid: string; rawPath: string; environment: NodeJS.ProcessEnv },
   runFlow: (marks: FlowMarks) => Promise<void>,
   dependencies: VideoRecorderDependencies,
-): Promise<{ path: string; trim: VideoTrim }> {
+): Promise<{ path: string; trim: VideoTrim; audio: AudioTrack }> {
   const { udid, rawPath, environment } = input;
   const readyTimeoutMs = dependencies.readyTimeoutMs ?? READY_TIMEOUT_MS;
   const finalizeTimeoutMs = dependencies.finalizeTimeoutMs ?? FINALIZE_TIMEOUT_MS;
   let recorder: StartedProcess | undefined;
+  let audio: AudioRecorder | undefined;
+  let beginning = false;
   let readyAt: number | undefined;
   let beginAt: number | undefined;
   let endAt: number | undefined;
@@ -77,7 +81,10 @@ export async function recordIOSVideo(
   let stoppedEarly = false;
 
   const begin = async () => {
-    if (recorder !== undefined) throw new Error("flow.yaml began the video twice");
+    if (beginning) throw new Error("flow.yaml began the video twice");
+    beginning = true;
+    // Listening before the video starts, so no sound in the video is missed.
+    audio = await dependencies.startAudio();
     let output = "";
     let announce: () => void = () => undefined;
     const announced = new Promise<void>((resolve) => { announce = resolve; });
@@ -110,21 +117,17 @@ export async function recordIOSVideo(
   } catch (error) {
     flowError = error;
   }
-  if (recorder === undefined) {
-    if (flowError !== undefined) throw flowError;
-    throw new Error("flow.yaml finished without starting the video");
-  }
-
   stopping = true;
-  recorder.interrupt();
-  let stopped: ExecResult;
-  try {
-    stopped = await within(recorder.finished, finalizeTimeoutMs,
-      `the simulator video recorder did not finish within ${finalizeTimeoutMs / 1000} s`);
-  } catch (stopError) {
-    throw flowError ?? stopError;
-  }
+  recorder?.interrupt();
+  const [videoStop, audioStop] = await Promise.allSettled([
+    recorder && within<ExecResult>(recorder.finished, finalizeTimeoutMs,
+      `the simulator video recorder did not finish within ${finalizeTimeoutMs / 1000} s`),
+    audio?.stop(),
+  ]);
   if (flowError !== undefined) throw flowError;
+  if (videoStop.status === "rejected") throw videoStop.reason;
+  const stopped = videoStop.value;
+  if (stopped === undefined) throw new Error("flow.yaml finished without starting the video");
   if (stoppedEarly) throw new Error(`simctl recordVideo stopped before flow.yaml finished (exit ${stopped.exitCode})`);
   if (stopped.exitCode !== 0) {
     throw new Error(`simctl recordVideo failed (exit ${stopped.exitCode}): ${tail(stopped.stderr || stopped.stdout, 5)}`);
@@ -132,7 +135,13 @@ export async function recordIOSVideo(
   if (readyAt === undefined || beginAt === undefined) throw new Error("flow.yaml finished without starting the video");
   if (endAt === undefined) throw new Error("flow.yaml finished without reaching the end of the recorded part");
   const window = measuredWindow({ readyAt, beginAt, endAt });
-  return { path: rawPath, trim: fitToScreenChanges(window, await dependencies.frameSeconds(rawPath)) };
+  if (audioStop.status === "rejected") throw audioStop.reason;
+  const recorded: RecordedAudio | undefined = audioStop.value;
+  return {
+    path: rawPath,
+    trim: fitToScreenChanges(window, await dependencies.frameSeconds(rawPath)),
+    audio: recorded ? { path: recorded.path, offsetSeconds: (recorded.firstSampleAt - readyAt) / 1000 } : "silence",
+  };
 }
 
 export interface MarkServer {

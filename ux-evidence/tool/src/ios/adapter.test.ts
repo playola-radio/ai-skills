@@ -69,13 +69,23 @@ function harness(options: { failBuild?: boolean; sessionStatus?: number; missing
       events.push("recorder-ready");
       await runFlow({ begin: async () => {}, end: () => undefined });
       events.push("recorder-stopped");
-      return { path: input.rawPath, trim: { startSeconds: 0.25, durationSeconds: 2 } };
+      return { path: input.rawPath, trim: { startSeconds: 0.25, durationSeconds: 2 }, audio: "silence" };
     }) as unknown as IOSAdapterDependencies["recordIOSVideo"],
     serveFlowMarks: vi.fn(async () => ({
       beginUrl: "http://127.0.0.1:1/t/begin",
       endUrl: "http://127.0.0.1:1/t/end",
       close: async () => { events.push("marks-closed"); },
     })),
+    ensureAudioTapBinary: vi.fn(async () => {
+      events.push("build-audio-tap");
+      return { binaryPath: "/home/u/.cache/playola-ux/ios/audio-tap-abc", swiftVersion: "Apple Swift version 6.2" };
+    }),
+    checkAudioCapturePermission: vi.fn(async () => { events.push("check-audio-permission"); }),
+    findSimulatedAppPid: vi.fn(async () => 4242),
+    startIOSAudioCapture: vi.fn(async () => ({ stop: async () => undefined })),
+    audioBuildFiles: {
+      readTextFile: vi.fn(), isExecutable: vi.fn(), makeDirectory: vi.fn(), chmod: vi.fn(), rename: vi.fn(), remove: vi.fn(),
+    },
     now: () => 0,
   };
   return { deps, events, adapter: createIOSAdapter(deps), locked: () => [...entries].join(",") || undefined };
@@ -197,6 +207,7 @@ describe("createIOSAdapter", () => {
       screenshots: new Map(),
       videoPath: "/home/u/.cache/playola-ux/ios/run-1/head/recording.mov",
       videoTrim: { startSeconds: 0.25, durationSeconds: 2 },
+      audio: "silence",
       warnings: [],
     });
     expect(events.slice(-5)).toEqual(["capture-head", "recorder-ready", "maestro", "marks-closed", "recorder-stopped"]);
@@ -210,6 +221,42 @@ describe("createIOSAdapter", () => {
     expect(deps.writeTextFile).toHaveBeenCalledWith(
       "/home/u/.cache/playola-ux/ios/run-1/head/wrapper.yaml",
       expect.stringMatching(/runScript: \/home\/u\/.cache\/playola-ux\/ios\/run-1\/head\/begin.js\n- runFlow: \/repo\/qa\/ux\/c\/flow.yaml\n- runScript: .*end.js/),
+    );
+  });
+
+  it("builds no audio helper and asks for no audio permission for a visual case", async () => {
+    const { adapter, deps } = harness();
+    const checked = await adapter.preflight(context());
+    expect(deps.ensureAudioTapBinary).not.toHaveBeenCalled();
+    expect(deps.checkAudioCapturePermission).not.toHaveBeenCalled();
+    expect(checked.tools).not.toHaveProperty("audioTap");
+  });
+
+  it("builds the audio helper and checks permission in a functional preflight, before any app build", async () => {
+    const { adapter, deps, events } = harness();
+    const checked = await adapter.preflight(context({ manifest: { ...manifest, classification: "functional" } }));
+    expect(events).toEqual(["build-audio-tap", "check-audio-permission"]);
+    expect(deps.checkAudioCapturePermission).toHaveBeenCalledWith("/home/u/.cache/playola-ux/ios/audio-tap-abc", expect.any(Function));
+    expect(checked.tools).toEqual({ xcode: "Xcode 27.1", audioTap: "Apple Swift version 6.2" });
+  });
+
+  it("records the running app's sound beside the video", async () => {
+    const { adapter, deps } = harness();
+    deps.readTextFile = async () => "appId: fm.app\n---\n- tapOn: All\n";
+    const audio = { path: "/home/u/.cache/playola-ux/ios/run-1/head/recording.caf", offsetSeconds: -0.2 };
+    deps.recordIOSVideo = async (input, _runFlow, dependencies) => {
+      await dependencies.startAudio();
+      return { path: input.rawPath, trim: { startSeconds: 0, durationSeconds: 1 }, audio };
+    };
+    const recordContext = context({ manifest: { ...manifest, classification: "functional" } });
+    await adapter.preflight(recordContext);
+    const prepared = await adapter.prepare(recordContext);
+    expect((await prepared.capture("head")).audio).toEqual(audio);
+    expect(deps.findSimulatedAppPid).toHaveBeenCalledWith(
+      expect.objectContaining({ udid: "udid-head", bundleId: "fm.playola.playolaradio.staging" }), expect.any(Function));
+    expect(deps.startIOSAudioCapture).toHaveBeenCalledWith(
+      { binaryPath: "/home/u/.cache/playola-ux/ios/audio-tap-abc", pid: 4242, outputPath: audio.path },
+      expect.objectContaining({ start: expect.any(Function) }),
     );
   });
 

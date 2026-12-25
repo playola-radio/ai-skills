@@ -1,9 +1,12 @@
-import { access, chmod, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, chmod, constants, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createOwnedProcesses, realExec } from "../core/effects.ts";
 import type { PlatformAdapter } from "../core/platform.ts";
 import { createIOSAdapter } from "./adapter.ts";
+import {
+  checkAudioCapturePermission, ensureAudioTapBinary, findSimulatedAppPid, startIOSAudioCapture, type AudioBuildFiles,
+} from "./audio.ts";
 import { buildIOSRevisions } from "./build.ts";
 import { collectScreenshots, runMaestro } from "./maestro.ts";
 import { checkIOSTools, type LockFiles } from "./preflight.ts";
@@ -32,6 +35,17 @@ const lockFiles: LockFiles = {
   async makeDirectory(path) { await mkdir(path, { recursive: true }); },
   async writeFile(path) { await writeFile(path, ""); },
   list: (directory) => readdir(directory),
+  async remove(path) { await rm(path, { force: true }); },
+};
+
+export const realAudioBuildFiles: AudioBuildFiles = {
+  readTextFile: (path) => readFile(path, "utf8"),
+  async isExecutable(path) {
+    try { await access(path, constants.X_OK); return true; } catch { return false; }
+  },
+  async makeDirectory(path) { await mkdir(path, { recursive: true }); },
+  chmod,
+  rename,
   async remove(path) { await rm(path, { force: true }); },
 };
 
@@ -92,6 +106,12 @@ export function wireIOSAdapter(): PlatformAdapter {
     collectScreenshots,
     recordIOSVideo,
     serveFlowMarks,
-    now: () => performance.now(),
+    ensureAudioTapBinary,
+    checkAudioCapturePermission,
+    findSimulatedAppPid,
+    startIOSAudioCapture,
+    audioBuildFiles: realAudioBuildFiles,
+    // CLOCK_MONOTONIC_RAW in ms, the clock the audio helper reports on.
+    now: () => Number(process.hrtime.bigint() / 1_000n) / 1_000,
   });
 }

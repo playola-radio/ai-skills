@@ -316,6 +316,16 @@ describe("recordEvidenceCase", () => {
       expect(ctx.deps.encodeVideo.mock.calls.map(([request]) => (request as { size?: unknown }).size)).toEqual([size, undefined]);
     });
 
+    it("hands each capture's separate sound to the encoder and removes its file", async () => {
+      const audio = { path: "/run/base/recording.caf", offsetSeconds: -0.2 };
+      ctx.capture.mockResolvedValueOnce({ ...shots("base", []), audio }).mockResolvedValueOnce({ ...shots("head", []), audio: "silence" });
+      await recordEvidenceCase(input, ctx.deps);
+      expect(ctx.deps.encodeVideo.mock.calls.map(([request]) => (request as { audio?: unknown }).audio)).toEqual([audio, "silence"]);
+      expect((ctx.deps.removeFile.mock.calls as unknown as string[][]).map(([path]) => path)).toEqual([
+        "/repo/.qa-artifacts/c/raw-base.webm", "/run/base/recording.caf", "/repo/.qa-artifacts/c/raw-head.webm",
+      ]);
+    });
+
     it("fails when a functional capture has no video", async () => {
       ctx.capture.mockResolvedValueOnce(shots("base", [], false));
       await expect(recordEvidenceCase(input, ctx.deps)).rejects.toThrow("no video was recorded (base)");

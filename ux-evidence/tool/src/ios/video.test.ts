@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExecResult, OwnedProcesses } from "../core/effects.ts";
+import type { AudioRecorder } from "./audio.ts";
 import {
   fitToScreenChanges, measuredWindow, readFrameSeconds, recordIOSVideo, renderMarkScript, serveFlowMarks, type FlowMarks,
 } from "./video.ts";
@@ -11,13 +12,16 @@ function fakeRecorder() {
   let output: ((text: string) => void) | undefined;
   let finish: (result: ExecResult) => void = () => undefined;
   const finished = new Promise<ExecResult>((resolve) => { finish = resolve; });
+  let spawned: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => { spawned = resolve; });
   const start = vi.fn<OwnedProcesses["start"]>((_command, _args, options) => {
+    spawned();
     events.push("recorder-start");
     output = options?.onOutput;
     return { finished, interrupt: () => { events.push("interrupt"); } };
   });
   return {
-    events, start,
+    events, start, started,
     announce: (text = "Recording started\n") => output?.(text),
     finish: (result: ExecResult = FINISHED) => { events.push("recorder-exit"); finish(result); },
   };
@@ -26,6 +30,7 @@ function fakeRecorder() {
 let clock = 0;
 const noFrames = async () => [];
 const now = () => clock;
+const startAudio = async () => ({ stop: async () => undefined });
 const input = { udid: "UDID-1", rawPath: "/run/head/recording.mov", environment: { DEVELOPER_DIR: "/x" } };
 
 describe("recordIOSVideo", () => {
@@ -34,10 +39,11 @@ describe("recordIOSVideo", () => {
     const recording = recordIOSVideo(input, async (marks) => {
       recorder.events.push("setup");
       const begun = marks.begin();
+      await recorder.started;
       recorder.announce();
       await begun;
       marks.end();
-    }, { start: recorder.start, frameSeconds: noFrames, now });
+    }, { start: recorder.start, frameSeconds: noFrames, startAudio, now });
     await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
     recorder.finish();
     await recording;
@@ -53,6 +59,7 @@ describe("recordIOSVideo", () => {
     let begunAt: string | undefined;
     const recording = recordIOSVideo(input, async (marks) => {
       const begun = marks.begin().then(() => { begunAt = recorder.events.join(","); });
+      await recorder.started;
       recorder.announce("Note: No display specified. Defaulting to display\n");
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(begunAt).toBeUndefined();
@@ -61,7 +68,7 @@ describe("recordIOSVideo", () => {
       recorder.announce("rted\n");
       await begun;
       marks.end();
-    }, { start: recorder.start, frameSeconds: noFrames, now });
+    }, { start: recorder.start, frameSeconds: noFrames, startAudio, now });
     await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
     recorder.finish();
     await recording;
@@ -70,7 +77,7 @@ describe("recordIOSVideo", () => {
 
   it("fails begin when the recorder does not start in time", async () => {
     const recorder = fakeRecorder();
-    const recording = recordIOSVideo(input, async (marks) => { await marks.begin(); }, { start: recorder.start, frameSeconds: noFrames, now, readyTimeoutMs: 20 });
+    const recording = recordIOSVideo(input, async (marks) => { await marks.begin(); }, { start: recorder.start, frameSeconds: noFrames, startAudio, now, readyTimeoutMs: 20 });
     await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
     recorder.finish();
     await expect(recording).rejects.toThrow("the simulator video recorder did not start within 0.02 s");
@@ -81,12 +88,13 @@ describe("recordIOSVideo", () => {
     clock = 1000;
     const recording = recordIOSVideo(input, async (marks) => {
       const begun = marks.begin();
+      await recorder.started;
       recorder.announce();
       await begun;
       clock = 3250;
       marks.end();
       clock = 5000;
-    }, { start: recorder.start, frameSeconds: noFrames, now });
+    }, { start: recorder.start, frameSeconds: noFrames, startAudio, now });
     let settled = false;
     void recording.then(() => { settled = true; });
     await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
@@ -94,7 +102,7 @@ describe("recordIOSVideo", () => {
     expect(settled).toBe(false);
     recorder.finish();
     await expect(recording).resolves.toEqual({
-      path: "/run/head/recording.mov", trim: { startSeconds: 0, durationSeconds: 2.25 },
+      path: "/run/head/recording.mov", trim: { startSeconds: 0, durationSeconds: 2.25 }, audio: "silence",
     });
     expect(recorder.events.slice(-2)).toEqual(["interrupt", "recorder-exit"]);
   });
@@ -105,15 +113,16 @@ describe("recordIOSVideo", () => {
     const frameSeconds = vi.fn(async () => [0, 1.5, 2, 2.5, 9]);
     const recording = recordIOSVideo(input, async (marks) => {
       const begun = marks.begin();
+      await recorder.started;
       recorder.announce();
       await begun;
       clock = 6000;
       marks.end();
-    }, { start: recorder.start, frameSeconds, now });
+    }, { start: recorder.start, frameSeconds, startAudio, now });
     await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
     recorder.finish();
     await expect(recording).resolves.toEqual({
-      path: "/run/head/recording.mov", trim: { startSeconds: 1, durationSeconds: 2.5 },
+      path: "/run/head/recording.mov", trim: { startSeconds: 1, durationSeconds: 2.5 }, audio: "silence",
     });
     expect(frameSeconds).toHaveBeenCalledWith("/run/head/recording.mov");
   });
@@ -122,10 +131,11 @@ describe("recordIOSVideo", () => {
     const recorder = fakeRecorder();
     const recording = recordIOSVideo(input, async (marks) => {
       const begun = marks.begin();
+      await recorder.started;
       recorder.announce();
       await begun;
       throw new Error("the Maestro flow failed (exit 1)");
-    }, { start: recorder.start, frameSeconds: noFrames, now });
+    }, { start: recorder.start, frameSeconds: noFrames, startAudio, now });
     await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
     recorder.finish();
     await expect(recording).rejects.toThrow("the Maestro flow failed (exit 1)");
@@ -136,9 +146,10 @@ describe("recordIOSVideo", () => {
     const recorder = fakeRecorder();
     const recording = recordIOSVideo(input, async (marks) => {
       const begun = marks.begin();
+      await recorder.started;
       recorder.announce();
       await begun;
-    }, { start: recorder.start, frameSeconds: noFrames, now });
+    }, { start: recorder.start, frameSeconds: noFrames, startAudio, now });
     await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
     recorder.finish();
     await expect(recording).rejects.toThrow("flow.yaml finished without reaching the end of the recorded part");
@@ -146,7 +157,7 @@ describe("recordIOSVideo", () => {
 
   it("fails when the flow never begins recording", async () => {
     const recorder = fakeRecorder();
-    await expect(recordIOSVideo(input, async () => {}, { start: recorder.start, frameSeconds: noFrames, now }))
+    await expect(recordIOSVideo(input, async () => {}, { start: recorder.start, frameSeconds: noFrames, startAudio, now }))
       .rejects.toThrow("flow.yaml finished without starting the video");
     expect(recorder.start).not.toHaveBeenCalled();
   });
@@ -155,10 +166,11 @@ describe("recordIOSVideo", () => {
     const recorder = fakeRecorder();
     const recording = recordIOSVideo(input, async (marks) => {
       const begun = marks.begin();
+      await recorder.started;
       recorder.announce();
       await begun;
       marks.end();
-    }, { start: recorder.start, frameSeconds: noFrames, now });
+    }, { start: recorder.start, frameSeconds: noFrames, startAudio, now });
     await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
     recorder.finish({ exitCode: 1, stdout: "", stderr: "Error: device is not booted" });
     await expect(recording).rejects.toThrow("simctl recordVideo failed (exit 1): Error: device is not booted");
@@ -168,12 +180,13 @@ describe("recordIOSVideo", () => {
     const recorder = fakeRecorder();
     const recording = recordIOSVideo(input, async (marks) => {
       const begun = marks.begin();
+      await recorder.started;
       recorder.announce();
       await begun;
       recorder.finish();
       await new Promise((resolve) => setTimeout(resolve, 0));
       marks.end();
-    }, { start: recorder.start, frameSeconds: noFrames, now });
+    }, { start: recorder.start, frameSeconds: noFrames, startAudio, now });
     await expect(recording).rejects.toThrow("simctl recordVideo stopped before flow.yaml finished (exit 0)");
   });
 
@@ -181,11 +194,103 @@ describe("recordIOSVideo", () => {
     const recorder = fakeRecorder();
     const recording = recordIOSVideo(input, async (marks) => {
       const begun = marks.begin();
+      await recorder.started;
       recorder.announce();
       await begun;
       marks.end();
-    }, { start: recorder.start, frameSeconds: noFrames, now, finalizeTimeoutMs: 20 });
+    }, { start: recorder.start, frameSeconds: noFrames, startAudio, now, finalizeTimeoutMs: 20 });
     await expect(recording).rejects.toThrow("the simulator video recorder did not finish within 0.02 s");
+  });
+});
+
+describe("recordIOSVideo sound", () => {
+  // Runs a whole flow: audio starts, the recorder reports ready at `clock` 1000, the flow ends at 3000.
+  async function recordWith(audio: AudioRecorder, flowError?: Error) {
+    const recorder = fakeRecorder();
+    clock = 1000;
+    const recording = recordIOSVideo(input, async (marks) => {
+      const begun = marks.begin();
+      await recorder.started;
+      recorder.announce();
+      await begun;
+      clock = 3000;
+      marks.end();
+      if (flowError) throw flowError;
+    }, { start: recorder.start, frameSeconds: noFrames, startAudio: async () => audio, now });
+    recording.catch(() => undefined);
+    await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
+    return { recorder, recording };
+  }
+
+  it("has audio listening before the video recorder is spawned", async () => {
+    const recorder = fakeRecorder();
+    let ready: () => void = () => undefined;
+    const audioReady = new Promise<void>((resolve) => { ready = resolve; });
+    const recording = recordIOSVideo(input, async (marks) => {
+      const begun = marks.begin();
+      await recorder.started;
+      recorder.announce();
+      await begun;
+      marks.end();
+    }, {
+      start: recorder.start, frameSeconds: noFrames, now,
+      startAudio: async () => { await audioReady; return { stop: async () => undefined }; },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(recorder.start).not.toHaveBeenCalled();
+    ready();
+    await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
+    recorder.finish();
+    await recording;
+  });
+
+  it.each([[800, -0.2], [1500, 0.5]])("offsets a first sample at %i ms by %f s from the video", async (firstSampleAt, offsetSeconds) => {
+    const { recorder, recording } = await recordWith({ stop: async () => ({ path: "/run/head/recording.caf", firstSampleAt }) });
+    recorder.finish();
+    expect((await recording).audio).toEqual({ path: "/run/head/recording.caf", offsetSeconds });
+  });
+
+  it("stops audio without waiting for the video recorder to finish", async () => {
+    const stop = vi.fn(async () => undefined);
+    const { recorder, recording } = await recordWith({ stop });
+    expect(stop).toHaveBeenCalledOnce();
+    recorder.finish();
+    await recording;
+  });
+
+  it("reports the flow's failure over a failure to stop the audio", async () => {
+    const stop = vi.fn(async () => { throw new Error("the app quit"); });
+    const { recorder, recording } = await recordWith({ stop }, new Error("the Maestro flow failed (exit 1)"));
+    recorder.finish();
+    await expect(recording).rejects.toThrow("the Maestro flow failed (exit 1)");
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("fails a successful flow whose audio could not be saved", async () => {
+    const { recorder, recording } = await recordWith({ stop: async () => { throw new Error("the app quit"); } });
+    recorder.finish();
+    await expect(recording).rejects.toThrow("the app quit");
+  });
+
+  it("stops the audio when the video recorder does not start in time", async () => {
+    const recorder = fakeRecorder();
+    const stop = vi.fn(async () => undefined);
+    const recording = recordIOSVideo(input, async (marks) => { await marks.begin(); },
+      { start: recorder.start, frameSeconds: noFrames, startAudio: async () => ({ stop }), now, readyTimeoutMs: 20 });
+    recording.catch(() => undefined);
+    await vi.waitFor(() => expect(recorder.events).toContain("interrupt"));
+    recorder.finish();
+    await expect(recording).rejects.toThrow("did not start within 0.02 s");
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("stops the audio when the video recorder cannot be spawned", async () => {
+    const stop = vi.fn(async () => undefined);
+    const start = vi.fn<OwnedProcesses["start"]>(() => { throw new Error("interrupted before running xcrun"); });
+    await expect(recordIOSVideo(input, async (marks) => { await marks.begin(); },
+      { start, frameSeconds: noFrames, startAudio: async () => ({ stop }), now }))
+      .rejects.toThrow("interrupted before running xcrun");
+    expect(stop).toHaveBeenCalledOnce();
   });
 });
 

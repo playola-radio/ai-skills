@@ -2,7 +2,7 @@ import type { CleanupRegistry } from "./cleanup.ts";
 import type { NewCaseInput } from "./commands/new.ts";
 import type { EvidenceConfig } from "./config.ts";
 import type { EvidenceManifest, RevisionName } from "./domain.ts";
-import type { VideoSize, VideoTrim } from "./media.ts";
+import type { AudioTrack, VideoSize, VideoTrim } from "./media.ts";
 import type { EvidenceEnvironment } from "./results.ts";
 
 export interface RecordContext {
@@ -21,6 +21,7 @@ export interface Capture {
   videoPath?: string;
   videoTrim?: VideoTrim;
   videoSize?: VideoSize;
+  audio?: AudioTrack;
   warnings: readonly string[];
 }
 
