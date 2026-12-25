@@ -84,14 +84,14 @@ describe.skipIf(xcodePath === undefined || runtime === undefined)("iPhone video 
 
       const picture = await run("ffmpeg", ["-i", published, "-vf", "fps=60,blackdetect=d=0.01:pix_th=0.5", "-an", "-f", "null", "-"]);
       const sound = await run("ffmpeg", ["-i", published, "-af", "silencedetect=n=-40dB:d=0.05", "-vn", "-f", "null", "-"]);
-      const flashes = onsets(picture, /black_end:([\d.]+)/g);
-      // The last tone can be cut off by the trim, so only tones with a full second after them count.
+      // The last tone can be cut off by the trim, so only flashes and tones with a full second after them count.
       const duration = video.trim.durationSeconds;
+      const flashes = onsets(picture, /black_end:([\d.]+)/g).filter((flash) => flash < duration - 1);
       const tones = onsets(sound, /silence_end: ([\d.]+)/g).filter((tone) => tone < duration - 1);
       expect(tones.length).toBeGreaterThanOrEqual(3);
-      for (const tone of tones) {
-        const nearest = Math.min(...flashes.map((flash) => Math.abs(flash - tone)));
-        expect(nearest).toBeLessThan(0.15);
+      expect(tones).toHaveLength(flashes.length);
+      for (const [index, tone] of tones.entries()) {
+        expect(Math.abs(tone - flashes[index]!)).toBeLessThan(0.15);
       }
     } finally {
       await processes.stopAll();
