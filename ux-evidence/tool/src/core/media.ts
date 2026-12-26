@@ -13,17 +13,44 @@ function assertSucceeded(result: ExecResult, description: string): void {
 
 export interface VideoTrim { startSeconds: number; durationSeconds: number }
 export interface VideoSize { width: number; height: number }
+// Sound recorded apart from the video: a file that starts offsetSeconds after the video does (negative when it
+// started first), or "silence" for a recording that made none.
+export type AudioTrack = { path: string; offsetSeconds: number } | "silence";
 
 // Recorders write a frame only when the screen changes, so every recording is filled to a constant frame rate
 // before trimming; trimming the raw frames alone would drop a still opening screen. A recording whose frames
 // change size (a browser tab's first frame can be smaller) is scaled first with square pixels, or the whole
-// video takes the first frame's size or shape.
+// video takes the first frame's size or shape. The last frame is held so a still ending reaches the trim end.
 function videoFilter(size: VideoSize | undefined, trim: VideoTrim | undefined): string {
   return [
     ...(size === undefined ? [] : [`scale=${size.width}:${size.height}`, "setsar=1", "pad=ceil(iw/2)*2:ceil(ih/2)*2"]),
     "fps=30",
-    ...(trim === undefined ? [] : [`trim=start=${trim.startSeconds}:duration=${trim.durationSeconds}`, "setpts=PTS-STARTPTS"]),
+    ...(trim === undefined ? [] : [
+      `tpad=stop_mode=clone:stop_duration=${trim.startSeconds + trim.durationSeconds}`,
+      `trim=start=${trim.startSeconds}:duration=${trim.durationSeconds}`,
+      "setpts=PTS-STARTPTS",
+    ]),
   ].join(",");
+}
+
+// Cuts or delays the sound so it starts where the trimmed video does, then pads it to the video's length.
+function audioFilter(audio: AudioTrack, trim: VideoTrim): string {
+  const cut = (startSeconds: number) => `atrim=start=${startSeconds.toFixed(3)}:duration=${trim.durationSeconds},asetpts=PTS-STARTPTS`;
+  if (audio === "silence") return cut(0);
+  const audioStart = trim.startSeconds - audio.offsetSeconds;
+  if (audioStart >= 0) return `apad,${cut(audioStart)}`;
+  return `adelay=${(-audioStart * 1000).toFixed(3)}:all=1,apad,${cut(0)}`;
+}
+
+function sourceArgs(sourcePath: string, video: string, trim: VideoTrim | undefined, audio: AudioTrack | undefined): string[] {
+  if (audio === undefined) return ["-i", sourcePath, "-map", "0:v:0", "-map", "0:a?", "-vf", video];
+  if (trim === undefined) throw new Error("a separate audio track needs a trim window to align it to the video");
+  const audioInput = audio === "silence" ? ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"] : ["-i", audio.path];
+  return [
+    "-i", sourcePath, ...audioInput,
+    "-filter_complex", `[0:v:0]${video}[v];[1:a:0]${audioFilter(audio, trim)}[a]`,
+    "-map", "[v]", "-map", "[a]",
+  ];
 }
 
 export async function encodeVideo(input: {
@@ -33,10 +60,11 @@ export async function encodeVideo(input: {
   stat: PathStat;
   trim?: VideoTrim;
   size?: VideoSize;
+  audio?: AudioTrack;
 }): Promise<void> {
-  const { sourcePath, destinationPath, exec, stat, trim, size } = input;
+  const { sourcePath, destinationPath, exec, stat, trim, size, audio } = input;
   const result = await exec("ffmpeg", [
-    "-y", "-i", sourcePath, "-map", "0:v:0", "-map", "0:a?", "-vf", videoFilter(size, trim),
+    "-y", ...sourceArgs(sourcePath, videoFilter(size, trim), trim, audio),
     "-c:v", "libx264", "-preset", "slow", "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
     "-movflags", "+faststart", destinationPath,
   ], {});

@@ -91,6 +91,13 @@ describe("createOwnedProcesses", () => {
     expect(lines.join("")).toContain("started");
   }, 10_000);
 
+  it("onStdout receives what the child writes to stdout and nothing from stderr", async () => {
+    const { start } = createOwnedProcesses(new AbortController().signal);
+    const chunks: string[] = [];
+    await start("sh", ["-c", "echo noise >&2; echo event"], { onStdout: (text) => { chunks.push(text); } }).finished;
+    expect(chunks.join("")).toBe("event\n");
+  });
+
   it("stopAll also stops a started process", async () => {
     const controller = new AbortController();
     const { start } = createOwnedProcesses(controller.signal, { graceMs: 200 });

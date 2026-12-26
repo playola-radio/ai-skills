@@ -27,7 +27,12 @@ export interface StartedProcess {
 export interface OwnedProcesses {
   exec: Exec;
   // For a child that runs until told to stop: output arrives as it is written, and interrupt sends SIGINT.
-  start(command: string, args: readonly string[], options?: ExecOptions & { onOutput?(text: string): void }): StartedProcess;
+  // onOutput sees stdout and stderr together; onStdout sees stdout alone, for a child that reports in lines there.
+  start(
+    command: string,
+    args: readonly string[],
+    options?: ExecOptions & { onOutput?(text: string): void; onStdout?(text: string): void },
+  ): StartedProcess;
   stopAll(): Promise<void>;
 }
 
@@ -107,11 +112,15 @@ export function createOwnedProcesses(
 
   const start: OwnedProcesses["start"] = (command, args, startOptions = {}) => {
     if (signal.aborted) throw new Error(`interrupted before running ${command}`);
-    const { onOutput, ...execOptions } = startOptions;
+    const { onOutput, onStdout, ...execOptions } = startOptions;
     const child = spawnChild(command, args, execOptions);
     let stdout = "";
     let stderr = "";
-    child.stdout?.on("data", (chunk: Buffer) => { stdout += chunk.toString(); onOutput?.(chunk.toString()); });
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+      onOutput?.(chunk.toString());
+      onStdout?.(chunk.toString());
+    });
     child.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); onOutput?.(chunk.toString()); });
     const finished = new Promise<ExecResult>((resolve, reject) => {
       running.set(child, new Promise<void>((exited) => {

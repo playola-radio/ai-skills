@@ -29,7 +29,7 @@ On web, `server/` changes do not need evidence, but they do make existing eviden
 ## Visual or functional
 
 - `visual`: same screen, same states, same actions and outcomes; only layout, styling, icons or copy changed. Produces before/after/compare PNGs; the flow must take at least one screenshot.
-- `functional`: anything else. Produces `before.mp4` and `after.mp4`; screenshots are optional extras on web. iPhone functional flows must not contain `takeScreenshot` steps. Web videos carry the sound the recorded tab plays (only that tab: not popups or other tabs); iPhone videos are still silent.
+- `functional`: anything else. Produces `before.mp4` and `after.mp4`; screenshots are optional extras on web. iPhone functional flows must not contain `takeScreenshot` steps. Videos carry sound: on web, the sound the recorded tab plays (only that tab: not popups or other tabs); on iPhone, the sound the app under test plays (not other apps or simulators). On iPhone, sound that plays more than 1 s after the screen last changes can be cut off; end the flow on a visible change.
 
 When unsure, `functional`.
 
@@ -46,7 +46,11 @@ make ux-evidence-setup        # rerun after the tool's packages change
 ```
 
 - **Web:** Docker running, and the production dump cached (`make db-download-production`).
-- **iPhone:** the Xcode and simulator runtime named in `qa/ux/config.yaml` (an exact `xcodePath` and `runtime`, or `xcodeVersion` and `iosVersion` for any installed minor version of that major), Maestro, Java 17, the four `Secrets*.xcconfig` files in the `secretsSource` checkout, and a saved staging session.
+- **iPhone:** the Xcode and simulator runtime named in `qa/ux/config.yaml` (an exact `xcodePath` and `runtime`, or `xcodeVersion` and `iosVersion` for any installed minor version of that major), Maestro, Java 17, the four `Secrets*.xcconfig` files in the `secretsSource` checkout, a saved staging session, and, for functional cases, macOS audio-capture permission (below).
+
+### iPhone audio-capture permission
+
+Functional iPhone cases record the app's sound, which needs a one-time macOS grant for the app that runs `make` (an agent cannot grant it, so ask the user). In System Settings → Privacy & Security → Screen & System Audio Recording, under "System Audio Recording Only", add and turn on that app: Conductor for agents, or the terminal app (Terminal, iTerm, Ghostty…) for manual runs. Without it, a functional run stops before building, with these steps.
 
 ### iPhone staging sign-in
 

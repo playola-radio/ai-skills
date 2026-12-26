@@ -5,6 +5,13 @@ import type { RevisionName } from "../core/domain.ts";
 import type { Exec, OwnedProcesses } from "../core/effects.ts";
 import type { Capture, PlatformAdapter, RecordContext } from "../core/platform.ts";
 import type { IOSEnvironment } from "../core/results.ts";
+import type {
+  AudioBuildFiles,
+  checkAudioCapturePermission,
+  ensureAudioTapBinary,
+  findSimulatedAppPid,
+  startIOSAudioCapture,
+} from "./audio.ts";
 import type { buildIOSRevisions, BuildDependencies } from "./build.ts";
 import { assertSecretsPresent } from "./build.ts";
 import {
@@ -43,6 +50,11 @@ export interface IOSAdapterDependencies {
   collectScreenshots: typeof collectScreenshots;
   recordIOSVideo: typeof recordIOSVideo;
   serveFlowMarks: typeof serveFlowMarks;
+  ensureAudioTapBinary: typeof ensureAudioTapBinary;
+  checkAudioCapturePermission: typeof checkAudioCapturePermission;
+  findSimulatedAppPid: typeof findSimulatedAppPid;
+  startIOSAudioCapture: typeof startIOSAudioCapture;
+  audioBuildFiles: AudioBuildFiles;
   now(): number;
 }
 
@@ -55,7 +67,13 @@ function asIOSConfig(config: EvidenceConfig): IOSConfig {
 const OUTPUT_PREFIX: Record<RevisionName, string> = { base: "before", head: "after" };
 
 export function createIOSAdapter(dependencies: IOSAdapterDependencies): PlatformAdapter {
-  let run: { processes: OwnedProcesses; owned: ReturnType<typeof createCleanupRegistry>; dispose(): Promise<void>; sessionJson: string } | undefined;
+  let run: {
+    processes: OwnedProcesses;
+    owned: ReturnType<typeof createCleanupRegistry>;
+    dispose(): Promise<void>;
+    sessionJson: string;
+    audioTapBinaryPath: string | undefined; // only a functional case records sound
+  } | undefined;
 
   return {
     async preflight(context) {
@@ -78,8 +96,16 @@ export function createIOSAdapter(dependencies: IOSAdapterDependencies): Platform
         const checked = await dependencies.checkTools(config, processes.exec);
         await assertSecretsPresent(config.ios, dependencies.fileExists);
         const session = await loadSavedSession(config.ios, { ...dependencies.session, homeDirectory: dependencies.homeDirectory });
-        run = { processes, owned, dispose, sessionJson: session.json };
-        return checked;
+        let audioTap: { binaryPath: string; swiftVersion: string } | undefined;
+        if (context.manifest.classification === "functional") {
+          audioTap = await dependencies.ensureAudioTapBinary(
+            { settings: config.ios, homeDirectory: dependencies.homeDirectory },
+            { exec: processes.exec, files: dependencies.audioBuildFiles },
+          );
+          await dependencies.checkAudioCapturePermission(audioTap.binaryPath, processes.exec);
+        }
+        run = { processes, owned, dispose, sessionJson: session.json, audioTapBinaryPath: audioTap?.binaryPath };
+        return audioTap === undefined ? checked : { ...checked, tools: { ...checked.tools, audioTap: audioTap.swiftVersion } };
       } catch (error) {
         await dispose();
         await unlock();
@@ -90,7 +116,7 @@ export function createIOSAdapter(dependencies: IOSAdapterDependencies): Platform
     async prepare(context) {
       const config = asIOSConfig(context.config);
       if (run === undefined) throw new Error("the iOS adapter must run preflight before prepare");
-      const { processes, owned, dispose, sessionJson } = run;
+      const { processes, owned, dispose, sessionJson, audioTapBinaryPath } = run;
       const ownedContext: RecordContext = { ...context, cleanup: owned };
       try {
         const setupPath = posix.join(context.caseDirectory, "setup.yaml");
@@ -127,11 +153,12 @@ export function createIOSAdapter(dependencies: IOSAdapterDependencies): Platform
           const wrapperPath = posix.join(revisionDirectory, "wrapper.yaml");
           const outputDirectory = posix.join(revisionDirectory, "maestro");
           const scripts = { begin: posix.join(revisionDirectory, "begin.js"), end: posix.join(revisionDirectory, "end.js") };
+          const environment = developerEnvironment(config.ios);
           const video = await dependencies.withIOSSimulator(
             { context: ownedContext, revision, appPath, sessionJson },
             simulatorDependencies,
             (udid) => dependencies.recordIOSVideo(
-              { udid, rawPath: posix.join(revisionDirectory, "recording.mov"), environment: developerEnvironment(config.ios) },
+              { udid, rawPath: posix.join(revisionDirectory, "recording.mov"), environment },
               async (marks) => {
                 const server = await dependencies.serveFlowMarks(marks);
                 try {
@@ -144,10 +171,22 @@ export function createIOSAdapter(dependencies: IOSAdapterDependencies): Platform
                   await server.close();
                 }
               },
-              { start: processes.start, frameSeconds: (path) => readFrameSeconds(path, processes.exec), now: dependencies.now },
+              {
+                start: processes.start,
+                frameSeconds: (path) => readFrameSeconds(path, processes.exec),
+                async startAudio() {
+                  const pid = await dependencies.findSimulatedAppPid(
+                    { settings: config.ios, udid, bundleId: config.ios.bundleId }, processes.exec);
+                  return dependencies.startIOSAudioCapture(
+                    { binaryPath: audioTapBinaryPath!, pid, outputPath: posix.join(revisionDirectory, "recording.caf") },
+                    { start: processes.start },
+                  );
+                },
+                now: dependencies.now,
+              },
             ),
           );
-          return { screenshots: new Map(), videoPath: video.path, videoTrim: video.trim, warnings: [] };
+          return { screenshots: new Map(), videoPath: video.path, videoTrim: video.trim, audio: video.audio, warnings: [] };
         }
 
         return {
